@@ -5,7 +5,7 @@ from .config import FoundationError
 # Official Qwen3.5-2B chat_template.jinja text-only path, non-thinking.
 STOP = ["<|im_end|>", "<|endoftext|>"]
 _RESERVED = ("<|", "<think>", "</think>", "<tool_call>", "</tool_call>",
-             "<tool_response>", "</tool_response>", "<function=", "<parameter=")
+             "<tool_response>", "</tool_response>", "<function=", "</function>", "<parameter=", "</parameter>")
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ def clean_messages(messages, max_chars):
             pass
         elif role != expected:
             raise FoundationError("INVALID_ROLE_ORDER")
-        if not isinstance(content, str) or not content.strip() or any(x in content for x in _RESERVED):
+        if not isinstance(content, str) or not content.strip() or any(x in content for x in _RESERVED) or "\x00" in content:
             raise FoundationError("INVALID_MESSAGE_CONTENT")
         total += len(content)
         if total > max_chars:
@@ -57,7 +57,7 @@ def plan_prompt(messages, tokenize, settings, purpose="answer"):
     dropped = 0
     while True:
         ids = tuple(tokenize(render(rows), True))
-        if len(ids) <= input_limit:
+        if ids and len(ids) <= input_limit:
             return PromptPlan(ids, dropped), output_limit
         if len(rows) - first <= 1:
             raise FoundationError("PROMPT_TOKEN_LIMIT")
