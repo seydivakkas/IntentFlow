@@ -1,8 +1,8 @@
 """M03: exactly three schema-validated, distinct local candidates or an explicit failure."""
 import re
 from uuid import uuid4
-from .contracts import CandidateQuery, INTENTS, PipelineError, overlap, words, strict_json, json_text
-from .templates import SUGGESTIONS, RETRY, FALLBACK, fill_labels
+from .contracts import CandidateQuery, INTENTS, PipelineError, overlap, words
+from .templates import FALLBACK
 
 # Conservative lexical defence; not a comprehensive safety classifier.
 FORBIDDEN = re.compile(r"https?://|www\.|<\||<think>|<tool_|<script|"
@@ -41,23 +41,12 @@ def validate(items, snapshot, model, settings, source):
     return result
 
 
-def generate(snapshot, intent, model, settings, run):
-    # Treat unsafe or control-marker context as a hard failure, not a generic suggestion.
+def ensure_context_allowed(snapshot):
     if FORBIDDEN.search(snapshot.current_query):
         raise PipelineError("SUGGESTIONS_CONTEXT_REJECTED")
-    data = json_text({"context": snapshot.summary, "likely_next_intent": intent.next_intent})
-    for attempt in range(2):
-        try:
-            system = fill_labels(SUGGESTIONS[1], INTENTS)
-            if attempt:
-                system += "\n" + RETRY[1]
-            raw = run("candidates", [{"role": "system", "content": system},
-                                    {"role": "user", "content": data}], "suggestions")
-            if raw.metrics.get("finish_reason") != "stop":
-                raise PipelineError("CANDIDATE_TRUNCATED")
-            return validate(strict_json(raw.text), snapshot, model, settings, "local_qwen")
-        except (ValueError, TypeError, PipelineError):
-            continue
+
+
+def fallback(snapshot, model, settings):
     # Versioned context-derived fallback: not a fabricated model response.
     # Only use a bounded, low-risk topic from the actual current query.
     topic = " ".join(re.findall(r"[^\W\d_]+", snapshot.current_query, re.UNICODE)[:7])

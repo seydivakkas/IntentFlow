@@ -1,6 +1,5 @@
 """M02: closed taxonomy, bounded local inference, explicit heuristic fallback."""
-from .contracts import INTENTS, IntentResult, strict_json, PipelineError, words
-from .templates import INTENT, fill_labels
+from .contracts import INTENTS, IntentResult, words
 import math
 
 CUES = {
@@ -27,23 +26,17 @@ def heuristic(snapshot):
                         {"keyword_hits": hits, "fallback": True}, "heuristic")
 
 
-def predict(snapshot, run):
+def resolve(snapshot, value):
+    """Use the shared follow-up response; never call the model from M02."""
     base = heuristic(snapshot)
-    try:
-        raw = run("intent", [{"role": "system", "content": fill_labels(INTENT[1], INTENTS)},
-                             {"role": "user", "content": snapshot.summary}], "suggestions")
-        if raw.metrics.get("finish_reason") != "stop":
-            return base
-        value = strict_json(raw.text)
-        if not isinstance(value, dict) or set(value) != {"current", "next_intent", "confidence"}:
-            raise ValueError("schema")
-        c = value["confidence"]
-        if value["current"] not in INTENTS or value["next_intent"] not in INTENTS or type(c) not in (int, float) or not math.isfinite(c) or not 0 <= c <= 1:
-            raise ValueError("value")
-        if c < 0.6:
-            return base
-        return IntentResult(value["current"], value["next_intent"], float(c),
-                            {"keyword_hits": base.features["keyword_hits"], "threshold": 0.6,
-                             "score_is_calibrated_probability": False}, "local_qwen")
-    except (ValueError, TypeError, PipelineError):
+    if not isinstance(value, dict):
         return base
+    current, next_intent = value.get("current"), value.get("next_intent")
+    confidence = value.get("confidence")
+    if (current not in INTENTS or next_intent not in INTENTS
+            or type(confidence) not in (int, float) or not 0.6 <= confidence <= 1
+            or not math.isfinite(confidence)):
+        return base
+    return IntentResult(current, next_intent, float(confidence),
+                        {"keyword_hits": base.features["keyword_hits"], "threshold": 0.6,
+                         "score_is_calibrated_probability": False}, "local_qwen")

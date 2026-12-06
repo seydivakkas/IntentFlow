@@ -22,19 +22,24 @@ ROOT=Path(__file__).resolve().parents[1]
 class TestOnlyRuntime:
     def __init__(self):
         self.calls=0
+        self.requests=[]
+        self.invalid_follow_ups=0
 
     def tokenize(self,text,special=False):
         return list(text.encode("utf-8")[::3])
 
     def generate(self,messages,purpose="answer"):
         self.calls+=1
-        prompt=messages[0]["content"]
-        if "current" in prompt and "next_intent" in prompt:
-            output='{"current":"clarify","next_intent":"practice","confidence":0.8}'
-        elif "TAM ÜÇ" in prompt:
-            output=json.dumps([{"label":"İkili arama örneği çöz","intent":"practice"},
-                {"label":"Algoritmanın avantajlarını karşılaştır","intent":"compare"},
-                {"label":"Arama adımlarını kısa özetle","intent":"summarize"}],ensure_ascii=False)
+        self.requests.append((purpose, messages))
+        if purpose == "suggestions":
+            if self.invalid_follow_ups:
+                self.invalid_follow_ups-=1
+                output="geçersiz JSON"
+            else:
+                output=json.dumps({"current":"clarify","next_intent":"practice","confidence":0.8,
+                    "suggestions":[{"label":("Farklı bir diziyle arama simülasyonu yap" if len(self.requests)>2 else "İkili arama örneği çöz"),"intent":"practice"},
+                    {"label":"Algoritmanın avantajlarını karşılaştır","intent":"compare"},
+                    {"label":"Arama adımlarını kısa özetle","intent":"summarize"}]},ensure_ascii=False)
         else:
             output="İkili arama, sıralı dizide arama aralığını yarıya indirir."
         return GenerationResult(output,{"finish_reason":"stop","fixture_only":True})
@@ -58,14 +63,40 @@ class PipelineTests(unittest.TestCase):
         first=self.first()
         self.assertEqual(first["status"],"complete")
         self.assertEqual(len(first["suggestions"]),3)
+        self.assertEqual([r["stage"] for r in first["model_runs"]],["answer","follow_up"])
+        self.assertEqual([p for p,_ in self.model.requests],["answer","suggestions"])
+        data=json.loads(self.model.requests[-1][1][-1]["content"])
+        self.assertEqual(data["current_query"],self.query)
+        self.assertEqual(data["answer"],first["messages"][-1]["content"])
         selected=first["suggestions"][0]
         second=self.s.turn(self.cid,uuid4().hex,suggestion_id=selected["id"])
         self.assertIn(selected["label"],second["expanded_prompt"]["text"])
         self.assertLessEqual(second["expanded_prompt"]["token_count"],self.settings.MAX_PROMPT_TOKENS)
         self.assertEqual(len(second["suggestions"]),3)
+        self.assertEqual([p for p,_ in self.model.requests],
+                         ["answer","suggestions","expanded_prompt","suggestions"])
         exp=self.s.export(self.cid)
         self.assertEqual(len(exp["turns"]),2)
         self.assertEqual(len([e for e in exp["behavior_events"] if e["event_type"]=="click"]),1)
+
+    def test_invalid_follow_up_retries_once_then_uses_contextual_fallback(self):
+        self.model.invalid_follow_ups=2
+        first=self.first()
+        self.assertEqual([r["stage"] for r in first["model_runs"]],
+                         ["answer","follow_up","follow_up_retry"])
+        self.assertEqual(self.model.calls,3)
+        self.assertEqual(len(first["suggestions"]),3)
+        self.assertTrue(all(c["source"].startswith("contextual_fallback:") for c in first["suggestions"]))
+        self.assertEqual(first["messages"][-1]["role"],"assistant")
+
+    def test_follow_up_can_fail_without_losing_answer(self):
+        self.model.invalid_follow_ups=2
+        turn=self.s.turn(self.cid,uuid4().hex,query="What are search bounds?")
+        self.assertEqual(turn["status"],"suggestions_failed")
+        self.assertEqual(turn["suggestions"],[])
+        self.assertTrue(turn["messages"][-1]["content"])
+        self.assertEqual(self.s.get(self.cid)["latest"]["turn_id"],turn["turn_id"])
+        self.assertEqual(self.model.calls,3)
 
     def test_idempotency(self):
         key=uuid4().hex

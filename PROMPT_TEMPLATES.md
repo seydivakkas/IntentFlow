@@ -1,8 +1,9 @@
 # Prompt sözleşmeleri — öneri
 Merkezi versioned kayıt ve hash. Her şablon için Qwen tokenizer ile girdi/çıktı bütçesi F01'de belirlenir. Kullanıcı ve alıntı bağlamı güvenilmeyen veri olarak ayrılır.
 - answer.v1: kullanıcının mesajına yanıt; bilinmeyeni açıkla.
-- intent.v1: kapalı taksonomiden mevcut/sonraki niyet, güven skoru ve şema.
-- suggestions.v1: tam üç kısa, farklı ve yerel modelle uygulanabilir CandidateQuery; araç/dış bilgi yok.
+- follow_up.v1: son soru ve yanıtı kullanarak tek JSON nesnesinde mevcut/sonraki niyet, güven ve tam üç farklı CandidateQuery üretir.
+- follow_up.retry.v1: yalnızca yanıt biçimi veya öneriler doğrulanamazsa en fazla bir tekrar için ek talimat.
+- intent.v1 ve suggestions.v1: önceki şablonlar; suggestions.v1 sade benchmark kolunda kullanılır.
 - expand.v1: görev, mevcut bağlam özeti, seçilen niyet, beklenen çıktı biçimi, kısıtlar, halüsinasyon önleme ve belirsizlik bildirimi.
 Örnek expand.v1 şablonu:
 ```text

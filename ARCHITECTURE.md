@@ -34,3 +34,9 @@ backend/, acpqe/{context_intelligence,intent_prediction,next_query_generation,ad
 
 ## Dikey dilim
 `backend/service.py` orkestrasyon, `acpqe/` altı modül, `LocalModel.generate` gerçek Qwen bağlantısı. Cevap ve üç aday izlenebilir; geçerli üçlü yoksa açık hata ve sıfır kart. `frontend/app.py` yerel HTTP ve plain text render. Test fixture yalnız testlerde. Native güvenlik kabulü açık.
+
+## Normal tur: tek model, iki çağrı
+1. Yerel Qwen kullanıcı sorgusunu yanıtlar; servis metni kaydeder.
+2. Servis son soru ve yanıttan sınırlı bir bağlam oluşturur. Aynı Qwen bir JSON nesnesinde niyet, güven ve üç farklı öneri döndürür. Doğrulama ve sıralama Python'da yapılır. Streamlit, yanıtın altında üç kart gösterir.
+
+Geçersiz öneri çıktısında yalnız bir yerel tekrar yapılabilir (CONSTRAINTS, M03 yeniden deneme kuralı); sonra mevcut bağlamsal fallback ya da açık hata. Yanıt bu durumda kaybolmaz. Kart tıklanınca mevcut genişletme şablonu çalışır ve yeni bir tur başlar; tıklanmayan öneri modelde çalıştırılmaz.
