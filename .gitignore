@@ -16,3 +16,6 @@ local_data/
 .streamlit/secrets.toml
 wheelhouse/
 config.local.json
+
+# Generated F01 per-backend configuration
+config.f01-*.local.json
