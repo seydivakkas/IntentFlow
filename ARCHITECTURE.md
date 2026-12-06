@@ -1,13 +1,13 @@
 # Mimari tasarım — F00 önerisi
 
-Kullanıcı cihazı dışına hiçbir çalışma zamanı verisi çıkmaz. Loopback üzerinden Streamlit → FastAPI → orkestrasyon → yerel Qwen3.5-2B ve SQLite. UI yalnızca sunum; çekirdek iş backend'de. Başka model, dış araç veya web yok.
+Kullanıcı cihazı dışına hiçbir çalışma zamanı verisi çıkmaz. Loopback üzerinden Streamlit → FastAPI → orkestrasyon → yerel Qwen3.5-4B ve SQLite. UI yalnızca sunum; çekirdek iş backend'de. Başka model, dış araç veya web yok.
 
 ```mermaid
 flowchart TD
   U[Kullanıcı] --> S[Streamlit]
   S <-->|127.0.0.1| A[FastAPI /v1]
   A --> O[Orkestrasyon]
-  O --> L[Qwen3.5-2B yerel runtime]
+  O --> L[Qwen3.5-4B yerel runtime]
   O --> C[M01 Context Intelligence]
   C --> I[M02 Intent Prediction]
   I --> N[M03 Next Query Generation]

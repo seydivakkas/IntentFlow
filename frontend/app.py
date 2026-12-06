@@ -9,7 +9,7 @@ from llm.config import Settings
 
 st.set_page_config(page_title="ACPQE-2B · IntentFlow",layout="centered")
 st.title("IntentFlow")
-st.caption("ACPQE-2B · Qwen3.5-2B · Yerel sohbet ve takip sorguları")
+st.caption("ACPQE-2B · Qwen3.5-4B · Yerel sohbet ve takip sorguları")
 st.info("Veriler cihazında kalır. Öğrenme yalnız açık izinle yerel öneri sıralamasını değiştirir; model eğitilmez.")
 config=Settings.load(Path(os.environ["INTENTFLOW_CONFIG"]))
 api=Client(config.BIND_PORT)
@@ -29,7 +29,7 @@ def send_pending():
     if pending is None:
         return
     try:
-        with st.spinner("Yerel Qwen3.5-2B çalışıyor..."):
+        with st.spinner("Yerel Qwen3.5-4B çalışıyor..."):
             api.call(pending["method"],pending["path"],pending["body"])
         st.session_state.pending=None
         st.rerun()
@@ -138,6 +138,6 @@ if busy:
     if st.button("Bekleyen isteği bırak ve yenile"):
         st.session_state.pending=None
         st.rerun()
-query=st.chat_input("Qwen3.5-2B'ye sorun...",disabled=busy)
+query=st.chat_input("Qwen3.5-4B'ye sorun...",disabled=busy)
 if query:
     submit("POST",f"/v1/conversations/{cid}/messages",{"query":query,"request_key":uuid4().hex})

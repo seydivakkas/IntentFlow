@@ -1,12 +1,12 @@
 {
-  "model": "Qwen/Qwen3.5-2B",
+  "model": "Qwen/Qwen3.5-4B",
   "format": "GGUF",
   "quantization": "Q4_K_M",
   "license": "Apache-2.0",
-  "source": "https://huggingface.co/Qwen/Qwen3.5-2B",
-  "artifact": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/e16cafb2dd14c4371d49ba6447e0e9cb558b4bc9/Qwen3.5-2B-Q4_K_M.gguf",
-  "pointer": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/raw/e16cafb2dd14c4371d49ba6447e0e9cb558b4bc9/Qwen3.5-2B-Q4_K_M.gguf",
-  "revision": "e16cafb2dd14c4371d49ba6447e0e9cb558b4bc9",
-  "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
-  "size_bytes": 1280835840
+  "source": "https://huggingface.co/Qwen/Qwen3.5-4B",
+  "artifact": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf",
+  "pointer": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/raw/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf",
+  "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+  "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+  "size_bytes": 2740937888
 }

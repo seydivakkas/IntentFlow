@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from llm.config import Settings, FoundationError
+from llm.config import Settings, FoundationError, MODEL_ID, MODEL_BYTES, MODEL_SHA256, MODEL_VERSION
 from llm.manifest import verify_file
 from llm.budget import plan_prompt, render
 from llm.runtime import LocalModel
@@ -30,6 +30,21 @@ class FoundationTests(unittest.TestCase):
                         {"MODEL_PATH": "//host/share/model.gguf"}):
             with self.subTest(changes=changes), self.assertRaises(FoundationError):
                 replace(self.s, **changes)
+
+    def test_only_pinned_4b_manifest_is_accepted(self):
+        manifest = json.loads((ROOT / "model-manifest.json").read_text())
+        self.assertEqual(MODEL_ID, "Qwen/Qwen3.5-4B")
+        self.assertEqual(manifest["model"], MODEL_ID)
+        self.assertEqual(manifest["sha256"], MODEL_SHA256)
+        self.assertEqual(manifest["size_bytes"], MODEL_BYTES)
+        self.assertEqual("unsloth/" + manifest["revision"], MODEL_VERSION)
+        ps = (ROOT / "scripts" / "f01-windows.ps1").read_text()
+        self.assertIn(f"$ModelBytes = [long]{MODEL_BYTES}", ps)
+        self.assertIn(MODEL_SHA256, ps)
+        self.assertIn(manifest["revision"], ps)
+        with self.assertRaisesRegex(FoundationError, "MODEL_IDENTITY_MISMATCH"):
+            replace(self.s, MODEL_VERSION="unsloth/e16cafb2dd14c4371d49ba6447e0e9cb558b4bc9",
+                    MODEL_CHECKSUM="aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223")
 
     def test_manifest_integrity_and_errors(self):
         with tempfile.TemporaryDirectory() as d:
