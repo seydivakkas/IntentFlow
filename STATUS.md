@@ -19,3 +19,5 @@ F00: PR #2 merge edildi. PR #3/#4/#5 merged görünüyordu; main a90f8f0 ağacı
 | F12 | Release checklist/handoff | Yayınlanmadı; BLOKE |
 
 Yeni kodlar bu PR'da yazıldı; Windows, paket çözümü, yeni testler, Qwen inference, UI, benchmark, OS ağ izolasyonu çalıştırılmadı. Önceki PR #4 11/11 ve #5 7/7 kayıtları tarihsel; yeni commit'in kanıtı değildir. [PC ajanı](docs/PC-AGENT-ACCEPTANCE.md).
+
+F03 adaptive extractive compression and protected expansion proposed; real PC acceptance remains pending. See docs/F03-CONTEXT-COMPRESSION.md.
