@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 $Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $Mode = $Backend.ToLowerInvariant()
 $Key = "$Mode-$Bundle"
-$Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Utf8 = [System.Text.UTF8Encoding]::new($false)
 $ModelSha = 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'
 $ModelBytes = [long]1280835840
 $Revision = 'e16cafb2dd14c4371d49ba6447e0e9cb558b4bc9'
@@ -50,7 +50,7 @@ $script:Report = [ordered]@{
 
 function Assert-LocalPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
-    $drive = New-Object System.IO.DriveInfo([IO.Path]::GetPathRoot($full))
+    $drive = [System.IO.DriveInfo]::new([IO.Path]::GetPathRoot($full))
     if ($drive.DriveType -ne [IO.DriveType]::Fixed -or $full.StartsWith('\\')) {
         throw 'LOCAL_FIXED_DRIVE_REQUIRED'
     }
@@ -90,10 +90,12 @@ function Hash([string]$Path) {
 
 function Resolve-Exe([string]$Name) {
     $cmd = Get-Command $Name -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    Assert-LocalPath $cmd.Source
     $cmd.Source
 }
 
 function Invoke-Logged([string]$Label, [string]$Exe, [string[]]$Argv) {
+    Assert-LocalPath $Exe
     # Start-Process joins arguments into a Windows command line. All arguments here
     # are generated locally; disallow ambiguous quote/trailing-backslash cases.
     $quoted = @()
@@ -193,9 +195,6 @@ function Prepare-Bundle {
     Run-Checked 'install-local-wheels' $Python @('-m','pip','--isolated','--disable-pip-version-check','install','--no-index','--no-deps','--only-binary=:all:','--require-hashes','--find-links',$WheelDir,'-r',$InstallLock)
     Run-Checked 'pip-check' $Python @('-m','pip','--isolated','--disable-pip-version-check','check')
     Run-Checked 'verify-installed-versions' $Python @('-I',$Helper,'verify',$WheelDir,$Requirements,$WheelManifest,$InstallLock,'--installed')
-    # Native import is tested here only; real inference belongs to Accept.
-    $gpuExpected = if ($Mode -eq 'cuda') { 'True' } else { 'False' }
-    Run-Checked 'runtime-import' $Python @('-I','-c',"from llama_cpp import llama_supports_gpu_offload; print(llama_supports_gpu_offload()); assert bool(llama_supports_gpu_offload()) == $gpuExpected")
     $example = Read-Json (Join-Path $Root 'config.example.json')
     $example.N_GPU_LAYERS = if ($Mode -eq 'cuda') { -1 } else { 0 }
     Write-Json $Config $example
@@ -215,6 +214,8 @@ function Accept-Bundle {
     Assert-Offline 'network_before'
     $marker = Read-Json $Ready
     if ($marker.schema_version -ne 1 -or $marker.backend -ne $Mode -or $marker.runtime_version -ne $RuntimeVersion -or $marker.model_sha256 -ne $ModelSha -or $marker.source_sha256 -ne $SourceSha -or $marker.requirements_sha256 -ne (Hash $Requirements) -or $marker.wheel_manifest_sha256 -ne (Hash $WheelManifest) -or $marker.wheel_lock_sha256 -ne (Hash $InstallLock) -or $marker.config_sha256 -ne (Hash $Config)) { throw 'PREPARED_BUNDLE_MISMATCH' }
+    if ((Hash (Join-Path $BundleDir $SourceName)) -ne $SourceSha) { throw 'RUNTIME_SOURCE_CHECKSUM_MISMATCH' }
+    $script:Report.checks.prepared = $marker
     Assert-LocalPath $Python
     Assert-LocalPath $WheelDir
     Assert-Model
@@ -225,6 +226,8 @@ function Accept-Bundle {
     if ($Mode -eq 'cuda') {
         Run-Checked 'gpu-info' (Resolve-Exe 'nvidia-smi.exe') @('--query-gpu=name,driver_version,memory.total','--format=csv')
     }
+    $gpuExpected = if ($Mode -eq 'cuda') { 'True' } else { 'False' }
+    Run-Checked 'runtime-import-offline' $Python @('-c',"from llm.offline import install_guard; install_guard(); from llama_cpp import llama_supports_gpu_offload; print(llama_supports_gpu_offload()); assert bool(llama_supports_gpu_offload()) == $gpuExpected")
     Run-Checked 'unit-tests' $Python @('-m','unittest','discover','-s','tests','-v')
     Assert-Offline 'network_before_smoke'
     $code = Invoke-Logged 'real-smoke' $Python @('-m','llm.smoke','--config',$Config,'--runs',"$Runs")
@@ -260,7 +263,10 @@ try {
     Assert-LocalPath $Root
     New-LocalDirectory $ReportDir
     Assert-PinnedInputs
-    if ($Action -eq 'Prepare') { Prepare-Bundle } else { Accept-Bundle }
+    if ($Action -eq 'Prepare') {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Prepare-Bundle
+    } else { Accept-Bundle }
     $exitCode = 0
 } catch {
     $script:Report.error = $_.Exception.Message
