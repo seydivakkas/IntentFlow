@@ -15,6 +15,7 @@ from acpqe.templates import REGISTRY, ANSWER, EXPAND
 from memory.database import Database, uid, now
 from llm.config import FoundationError, Settings
 from llm.offline import blocked_attempts
+from llm.ollama import OllamaModel, list_ollama_models
 
 
 class ActiveSettings:
@@ -50,10 +51,13 @@ class ActiveSettings:
 class Service:
     def __init__(self, db: Database, model, settings, root: Path | None = None):
         self.db, self.model, self.settings = db, model, settings
+        self._gguf_model = model
         self.root = Path(root).resolve() if root is not None else db.root
         self.lock = RLock()
         self._defaults = {
             **asdict(settings),
+            "MODEL_PROVIDER": "gguf",
+            "OLLAMA_MODEL": "",
             "intent_threshold": 0.6,
             "min_observations": 3,
             "smoothing": 4,
@@ -94,6 +98,7 @@ class Service:
     def _merge_validated(self, base: dict, patch: dict) -> dict:
         merged = json.loads(json.dumps(base))
         allowed = {
+            "MODEL_PROVIDER", "OLLAMA_MODEL",
             "MODEL_PATH", "TEMPERATURE", "TOP_P", "SEED", "N_CTX", "N_THREADS",
             "N_GPU_LAYERS", "MAX_CONTEXT_TOKENS", "MAX_RESPONSE_TOKENS",
             "MAX_PROMPT_TOKENS", "MAX_SUGGESTION_TOKENS", "MAX_INPUT_CHARS",
@@ -103,6 +108,14 @@ class Service:
             if key not in allowed or value is None:
                 continue
             merged[key] = value
+        provider = merged.get("MODEL_PROVIDER", "gguf")
+        if provider not in ("gguf", "ollama"):
+            raise PipelineError("INVALID_MODEL_PROVIDER")
+        ollama_name = str(merged.get("OLLAMA_MODEL") or "").strip()
+        if provider == "ollama":
+            if not ollama_name or len(ollama_name) > 128 or any(ch in ollama_name for ch in "\r\n\x00"):
+                raise PipelineError("INVALID_OLLAMA_MODEL")
+        merged["OLLAMA_MODEL"] = ollama_name
         try:
             Settings._relative(merged["MODEL_PATH"], "models")
         except FoundationError:
@@ -387,39 +400,66 @@ class Service:
             c.close()
         return {"deleted":True}
 
+    def attach_ollama(self, model_name: str, persist: bool = False):
+        with self.lock:
+            self.runtime_cfg["MODEL_PROVIDER"] = "ollama"
+            self.runtime_cfg["OLLAMA_MODEL"] = model_name
+            active = self._active_settings()
+            self.config_id = active.config_hash
+            with self.db.transaction(write=True) as c:
+                c.execute("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)",
+                          (active.config_hash, active.config_hash, json_text(self.runtime_cfg)))
+                if persist:
+                    self.db.audit(c, uid(), "runtime_config_updated", self.runtime_cfg)
+            self.model = OllamaModel(model_name, active)
+            return self.model
+
     def list_local_models(self):
-        models_dir = self.root / "models"
-        if not models_dir.is_dir() or models_dir.is_symlink():
-            return []
+        provider = self.runtime_cfg.get("MODEL_PROVIDER", "gguf")
+        active_ollama = self.runtime_cfg.get("OLLAMA_MODEL", "")
         active_rel = self.runtime_cfg["MODEL_PATH"]
-        items = []
-        for path in sorted(models_dir.rglob("*.gguf")):
-            if not path.is_file() or path.is_symlink():
-                continue
-            try:
-                resolved = path.resolve()
-                if not resolved.is_relative_to(models_dir.resolve()):
+        ollama_ok, ollama_items = list_ollama_models(timeout=2)
+        for item in ollama_items:
+            item["active"] = (provider == "ollama" and item["name"] == active_ollama)
+
+        gguf_items = []
+        models_dir = self.root / "models"
+        if models_dir.is_dir() and not models_dir.is_symlink():
+            for path in sorted(models_dir.rglob("*.gguf")):
+                if not path.is_file() or path.is_symlink():
                     continue
-                rel = "models/" + resolved.relative_to(models_dir.resolve()).as_posix()
-                st_info = resolved.stat()
-            except OSError:
-                continue
-            items.append({
-                "name": path.stem,
-                "path": rel,
-                "size_bytes": st_info.st_size,
-                "modified_at": datetime.fromtimestamp(st_info.st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
-                "active": rel == active_rel,
-            })
-        return items
+                try:
+                    resolved = path.resolve()
+                    if not resolved.is_relative_to(models_dir.resolve()):
+                        continue
+                    rel = "models/" + resolved.relative_to(models_dir.resolve()).as_posix()
+                    st_info = resolved.stat()
+                except OSError:
+                    continue
+                gguf_items.append({
+                    "provider": "gguf",
+                    "name": path.stem,
+                    "path": rel,
+                    "size_bytes": st_info.st_size,
+                    "modified_at": datetime.fromtimestamp(st_info.st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
+                    "active": (provider == "gguf" and rel == active_rel),
+                })
+        return {"ollama_available": ollama_ok, "ollama": ollama_items, "gguf": gguf_items}
 
     def get_config(self):
         with self.lock:
             active = self._active_settings()
             is_loaded = bool(getattr(self.model, "is_loaded", True))
             load_error = getattr(self.model, "load_error", None)
+            provider = self.runtime_cfg.get("MODEL_PROVIDER", "gguf")
+            active_name = (
+                self.runtime_cfg.get("OLLAMA_MODEL")
+                if provider == "ollama"
+                else Path(self.runtime_cfg["MODEL_PATH"]).stem
+            )
             return {
                 **self.runtime_cfg,
+                "active_model_name": active_name or "",
                 "backend": "CPU" if self.runtime_cfg["N_GPU_LAYERS"] == 0 else "CUDA",
                 "config_hash": active.config_hash,
                 "model_loaded": is_loaded,
@@ -438,18 +478,31 @@ class Service:
                 self.db.audit(c, uid(), "runtime_config_updated", updated)
             self.runtime_cfg = updated
             self.config_id = active.config_hash
-            reload_keys = ("MODEL_PATH", "N_CTX", "N_THREADS", "N_GPU_LAYERS", "SEED")
-            needs_reload = any(before.get(k) != updated.get(k) for k in reload_keys) or not bool(getattr(self.model, "is_loaded", True))
+            provider = updated.get("MODEL_PROVIDER", "gguf")
             model_reloaded = False
             reload_error = None
-            if hasattr(self.model, "settings"):
-                self.model.settings = active
-            if needs_reload and hasattr(self.model, "reload"):
-                try:
-                    self.model.reload(active, strict_manifest=False)
-                    model_reloaded = True
-                except FoundationError as exc:
-                    reload_error = str(exc)
+            if provider == "ollama":
+                if self.model is not self._gguf_model and hasattr(self.model, "close"):
+                    self.model.close()
+                om = OllamaModel(updated["OLLAMA_MODEL"], active)
+                self.model = om
+                model_reloaded = om.is_loaded
+                reload_error = om.load_error
+            else:
+                if self.model is not self._gguf_model:
+                    if hasattr(self.model, "close"):
+                        self.model.close()
+                    self.model = self._gguf_model
+                reload_keys = ("MODEL_PROVIDER", "MODEL_PATH", "N_CTX", "N_THREADS", "N_GPU_LAYERS", "SEED")
+                needs_reload = any(before.get(k) != updated.get(k) for k in reload_keys) or not bool(getattr(self.model, "is_loaded", True))
+                if hasattr(self.model, "settings"):
+                    self.model.settings = active
+                if needs_reload and hasattr(self.model, "reload"):
+                    try:
+                        self.model.reload(active, strict_manifest=False)
+                        model_reloaded = True
+                    except FoundationError as exc:
+                        reload_error = str(exc)
             return {
                 "config": self.get_config(),
                 "model_reloaded": model_reloaded,
@@ -490,10 +543,17 @@ class Service:
             idx = max(0, min(len(latencies) - 1, math.ceil(0.95 * len(latencies)) - 1))
             p95_latency = round(latencies[idx], 3)
         avg_tps = round(sum(tps_values) / len(tps_values), 3) if tps_values else None
-        model_file = self.root / self.runtime_cfg["MODEL_PATH"]
-        model_exists = model_file.is_file()
-        model_bytes = model_file.stat().st_size if model_exists else None
+        provider = self.runtime_cfg.get("MODEL_PROVIDER", "gguf")
         load_metrics = dict(getattr(self.model, "load_metrics", None) or {})
+        if provider == "ollama":
+            model_exists = bool(getattr(self.model, "is_loaded", False))
+            model_bytes = load_metrics.get("size_bytes")
+            active_name = self.runtime_cfg.get("OLLAMA_MODEL", "")
+        else:
+            model_file = self.root / self.runtime_cfg["MODEL_PATH"]
+            model_exists = model_file.is_file()
+            model_bytes = model_file.stat().st_size if model_exists else None
+            active_name = Path(self.runtime_cfg["MODEL_PATH"]).stem
         norm_weights = ranking.normalize_weights(self.runtime_cfg["ranking_weights"])
         return {
             "conversation_count": conversation_count,
@@ -504,9 +564,11 @@ class Service:
             "peak_rss_bytes": peak_rss,
             "peak_vram_bytes": peak_vram,
             "load_metrics": load_metrics,
+            "provider": provider,
+            "active_model_name": active_name,
             "model_loaded": bool(getattr(self.model, "is_loaded", True)),
             "model_error": getattr(self.model, "load_error", None),
-            "active_model_path": self.runtime_cfg["MODEL_PATH"],
+            "active_model_path": f"ollama://{active_name}" if provider == "ollama" else self.runtime_cfg["MODEL_PATH"],
             "model_file_exists": model_exists,
             "model_file_bytes": model_bytes,
             "blocked_network_attempts": blocked_attempts(),

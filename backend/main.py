@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from acpqe.contracts import PipelineError
 from llm import LocalModel, Settings, FoundationError
 from llm.offline import install_guard
+from llm.ollama import list_ollama_models
 from memory.database import Database
 from .service import Service
 
@@ -51,6 +52,8 @@ class RankingWeightsPatch(Strict):
 
 
 class ConfigPatch(Strict):
+    MODEL_PROVIDER: str | None = None
+    OLLAMA_MODEL: str | None = None
     MODEL_PATH: str | None = None
     TEMPERATURE: float | None = Field(default=None, ge=0, le=2)
     TOP_P: float | None = Field(default=None, ge=0.05, le=1)
@@ -87,15 +90,25 @@ def create_app(config_path: Path):
         svc = Service(db, model, settings, root=root)
         active = svc._active_settings()
         model.settings = active
-        try:
-            strict = active.MODEL_PATH == settings.MODEL_PATH
-            model.load(strict_manifest=strict)
-        except FoundationError as exc:
-            model.load_error = str(exc)
+        if svc.runtime_cfg.get("MODEL_PROVIDER") == "ollama" and svc.runtime_cfg.get("OLLAMA_MODEL"):
+            svc.attach_ollama(svc.runtime_cfg["OLLAMA_MODEL"], persist=False)
+        else:
+            try:
+                strict = active.MODEL_PATH == settings.MODEL_PATH
+                model.load(strict_manifest=strict)
+            except FoundationError as exc:
+                model.load_error = str(exc)
+                # If no local GGUF is loaded yet, auto-attach to a downloaded local Ollama model if available.
+                ok, o_models = list_ollama_models(timeout=2)
+                if ok and o_models:
+                    preferred = next((m for m in o_models if "qwen3.5" in m["name"].lower()), o_models[0])
+                    svc.attach_ollama(preferred["name"], persist=False)
         app.state.service = svc
         try:
             yield
         finally:
+            if svc.model is not model and hasattr(svc.model, "close"):
+                svc.model.close()
             model.close()
 
     app = FastAPI(title="ACPQE-2B",version="0.1.0",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)

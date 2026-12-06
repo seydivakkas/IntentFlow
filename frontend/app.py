@@ -117,6 +117,7 @@ with st.sidebar:
             st.rerun()
 
     m_name = model_display_name(live_config, health) if api_ok else "-"
+    provider_lbl = str(live_config.get("MODEL_PROVIDER", "")).upper() if api_ok else "-"
     mode_lbl = backend_mode(live_config) if api_ok else "-"
     if not api_ok:
         status_label = "API erişilemiyor"
@@ -127,7 +128,7 @@ with st.sidebar:
     html(
         "<div class='if-panel'><small>SEÇİLİ PROFİL</small>"
         f"<h3>{safe_html(m_name)}</h3>"
-        f"<small>{safe_html(mode_lbl)} · {safe_html(status_label)}</small></div>"
+        f"<small>{safe_html(provider_lbl)} · {safe_html(mode_lbl)} · {safe_html(status_label)}</small></div>"
     )
     st.page_link(SYSTEM_PAGES[1][2], label="Model yöneticisine git")
     st.caption("Python · FastAPI · SQLite · Streamlit")

@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 from acpqe.adaptive_ranking import rank
-from acpqe.contracts import CandidateQuery, ContextSnapshot, IntentResult
+from acpqe.contracts import CandidateQuery, ContextSnapshot, INTENTS, IntentResult, LABELS, strict_json
+from acpqe.templates import FORMATS
 from backend.service import Service
 from frontend.formatting import (
     backend_mode,
@@ -119,8 +120,8 @@ class FrontendUITests(unittest.TestCase):
             svc = Service(Database(root, cfg), _StubModel(), cfg, root=root)
 
             models = svc.list_local_models()
-            self.assertEqual(len(models), 1)
-            self.assertEqual(models[0]["path"], "models/custom-test.gguf")
+            self.assertEqual(len(models["gguf"]), 1)
+            self.assertEqual(models["gguf"][0]["path"], "models/custom-test.gguf")
 
             updated = svc.update_config({
                 "MODEL_PATH": "models/custom-test.gguf",
@@ -215,6 +216,11 @@ class FrontendUITests(unittest.TestCase):
         self.assertEqual(sections[2], ("KISITLAR", "Dil: Türkçe."))
         self.assertEqual(parse_prompt_sections("Düz metin"), [("PROMPT", "Düz metin")])
         self.assertEqual(parse_prompt_sections(""), [])
+
+        self.assertEqual(len(INTENTS), 24)
+        self.assertEqual(set(LABELS.keys()), set(INTENTS))
+        self.assertEqual(set(FORMATS.keys()), set(INTENTS))
+        self.assertEqual(strict_json('```json\n{"a": 1}\n```'), {"a": 1})
 
         v2_html = (ROOT / "docs" / "design" / "IntentFlow_Studio_v2.html").read_text(encoding="utf-8")
         self.assertNotIn("http://", v2_html)

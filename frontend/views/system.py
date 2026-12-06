@@ -27,15 +27,16 @@ with st.container(border=True):
     m_name = model_display_name(cfg, health) if api_ok else "-"
     model_short = short_hash(health.get("model"), 20)
     if api_ok:
+        prov = str(runtime.get("provider", "gguf")).upper()
         if runtime.get("model_loaded"):
-            llm_status = f"{m_name} ({model_short}) · Yüklü ({format_bytes(runtime.get('model_file_bytes'))})"
+            llm_status = f"{m_name} ({prov}) · Yüklü ({format_bytes(runtime.get('model_file_bytes'))})"
         else:
             file_note = (
                 f"dosya mevcut ({format_bytes(runtime.get('model_file_bytes'))})"
                 if runtime.get("model_file_exists")
                 else "dosya diskte yok"
             )
-            llm_status = f"{m_name} · Yüklü değil ({dash(runtime.get('model_error'))}) · {file_note}"
+            llm_status = f"{m_name} ({prov}) · Yüklü değil ({dash(runtime.get('model_error'))}) · {file_note}"
         sql_status = f"{runtime.get('conversation_count', 0)} konuşma · {runtime.get('turn_count', 0)} tur"
         net_status = f"{runtime.get('blocked_network_attempts', 0)} engellenen dış ağ girişimi"
     else:

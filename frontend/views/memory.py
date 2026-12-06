@@ -56,7 +56,7 @@ tiles([
 
 counts = event_counts(events, epoch)
 with st.container(border=True):
-    st.subheader("Niyet tercihleri")
+    st.subheader(f"Niyet tercihleri ({len(INTENTS)} kategori)")
     for key in INTENTS:
         s = counts[key]
         safe_cls = "".join(ch for ch in key if ch.isalnum() or ch == "_")

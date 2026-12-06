@@ -73,6 +73,10 @@ def backend_mode(settings) -> str:
 
 def model_display_name(settings, health: dict | None = None) -> str:
     if isinstance(settings, dict):
+        if settings.get("MODEL_PROVIDER") == "ollama" and settings.get("OLLAMA_MODEL"):
+            return str(settings["OLLAMA_MODEL"])
+        if settings.get("active_model_name"):
+            return str(settings["active_model_name"])
         model_path = settings.get("MODEL_PATH") or ""
         model_ver = settings.get("MODEL_VERSION") or ""
     else:
