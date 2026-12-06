@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.coverage
+.env
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.gguf
+*.safetensors
+models/
+logs/
+local_data/
+.streamlit/secrets.toml
