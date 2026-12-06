@@ -1,11 +1,11 @@
 # Proje Durumu
 
-F00: İncelemeye sunulan dokümantasyon. Sahip onayı ve merge bekleniyor. Bu dosya kabul kanıtı değildir.
+F00: PR #2 merge doğrulandı (3e65a89e7df152c065e068e64954eae404eca1f3). Kullanıcı F01 başlatma talebiyle ilerleniyor. Kapsamın açık ADR yorumları saklıdır.
 
 | Faz | Durum | Kanıt |
 |---|---|---|
-| F00 | Önerildi / onay bekliyor | Henüz kabul kaydı yok |
-| F01 | Başlanmadı | Henüz kabul kaydı yok |
+| F00 | Merge edildi | [PR #2](https://github.com/seydivakkas/IntentFlow/pull/2) |
+| F01 | Implementasyon önerildi; gerçek kabul bekliyor | docs/F01-LOCAL-RUN.md, model-manifest.json |
 | F02 | Başlanmadı | Henüz kabul kaydı yok |
 | F03 | Başlanmadı | Henüz kabul kaydı yok |
 | F04 | Başlanmadı | Henüz kabul kaydı yok |
@@ -18,4 +18,4 @@ F00: İncelemeye sunulan dokümantasyon. Sahip onayı ve merge bekleniyor. Bu do
 | F11 | Başlanmadı | Henüz kabul kaydı yok |
 | F12 | Başlanmadı | Henüz kabul kaydı yok |
 
-Model, test, benchmark ve offline çalışma henüz doğrulanmadı. Faz kabul edildiğinde PR bağlantısı, commit SHA, test komutları, sonuç dosyaları ve açık riskleri ekle.
+F01 yerel gerçek model smoke, runtime kurulumu, OS network evidence ve performans ölçümleri çalıştırılmadı. F02'ye geçilmez. Model ve kullanıcı verisi depoya eklenmez.
