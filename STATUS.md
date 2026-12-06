@@ -13,7 +13,7 @@ F00: PR #2 merge edildi. PR #3/#4/#5 merged görünüyordu; main a90f8f0 ağacı
 | F06 | Deterministik ranking ve skor özellikleri | Bekliyor |
 | F07 | Tıklama, template/hash, idempotency, inference bağlantısı | Bekliyor |
 | F08 | SQLite consent/epoch/feedback/reset/export | Bekliyor |
-| F09 | Bağımsız Streamlit, yerel API | Bekliyor |
+| F09 | Çok sayfalı Studio UI kaynak önerisi; gerçek PC kabulü bekliyor | Bekliyor |
 | F10 | Gerçek API kabul çalıştırıcısı ve testler | Bekliyor |
 | F11 | Başlangıç benchmark ve kontrollü ranking ablation | Bekliyor; bağımsız insan değerlendirmesi gerekli |
 | F12 | Release checklist/handoff | Yayınlanmadı; BLOKE |

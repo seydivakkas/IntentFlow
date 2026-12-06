@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — F09 Studio Streamlit UI
+- `docs/design/IntentFlow_Studio.html` tasarım prototipine dayalı 8 sayfalı yerel Streamlit Studio arayüzü (Gece/Gündüz/Sistem tema, sol menü, `/v1` API bağlantılı görünüm sayfaları, XSS/Markdown kaçışı ve birim testleri).
+- Kapsam gereği alternatif model profilleri, arayüzden ayar/ağırlık düzenleme ve JS demo skorlama çıkarıldı; gerçek Qwen/Windows kabulü bekliyor.
+
 ## Unreleased — F02–F12 integrated development candidate
 - F01 #4/#5 dosyaları main'deki eksiklikten geri taşındı.
 - ADR 0004 ile gerçek cihaz kabulü PC'ye ertelendi; release kapıları korunuyor.

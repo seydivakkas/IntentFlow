@@ -1,10 +1,20 @@
 [browser]
 gatherUsageStats = false
+
 [server]
 address = "127.0.0.1"
 headless = true
 enableXsrfProtection = true
 enableCORS = true
 fileWatcherType = "none"
+
 [client]
 showErrorDetails = false
+toolbarMode = "minimal"
+
+[theme]
+base = "dark"
+primaryColor = "#5eead4"
+backgroundColor = "#0b1019"
+secondaryBackgroundColor = "#111a28"
+textColor = "#e1e8f1"

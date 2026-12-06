@@ -1,0 +1,93 @@
+"""P05 · Davranışsal bellek (M06)."""
+from __future__ import annotations
+
+import json
+import streamlit as st
+from acpqe.contracts import INTENTS
+from backend.client import LocalAPIError
+from frontend.common import api, footer, line, load_export, page_header, require_conversation, submit, tiles
+from frontend.formatting import EVENT_LABELS, event_counts, intent_label
+
+page_header("P05 · M06", "Davranışsal bellek")
+cid, data = require_conversation()
+busy = st.session_state.pending is not None
+
+convo = data["conversation"]
+enabled = bool(convo["consent"])
+epoch = int(convo["learning_epoch"])
+export = load_export(cid) or {}
+events = export.get("behavior_events") or []
+current_events = [e for e in events if e.get("epoch") == epoch]
+
+with st.container(border=True):
+    left, right = st.columns([3, 1], vertical_alignment="center")
+    with left:
+        st.subheader("Davranışsal öğrenme")
+        st.caption(
+            "Yalnız bu konuşmada, yerel; model ağırlıkları değişmez. Açma/kapama yeni dönem başlatır."
+        )
+    with right:
+        btn_label = "Öğrenmeyi kapat" if enabled else "Öğrenmeyi etkinleştir"
+        btn_type = "secondary" if enabled else "primary"
+        if st.button(btn_label, type=btn_type, disabled=busy, use_container_width=True):
+            submit("POST", f"/v1/conversations/{cid}/learning/reset", {"consent": not enabled})
+
+tiles([
+    ("Gösterim", sum(1 for e in current_events if e.get("event_type") == "impression"), f"Dönem {epoch}"),
+    ("Tıklama", sum(1 for e in current_events if e.get("event_type") == "click"), f"Dönem {epoch}"),
+    ("Dönem", epoch, "Aktif öğrenme dönemi"),
+])
+
+counts = event_counts(events, epoch)
+with st.container(border=True):
+    st.subheader("Niyet tercihleri")
+    for key in INTENTS:
+        s = counts[key]
+        line(
+            intent_label(key),
+            f"{s['impressions']} gösterim · {s['clicks'] + s['likes']} olumlu · {s['dislikes']} olumsuz",
+        )
+
+with st.container(border=True):
+    st.subheader("Olay geçmişi")
+    if current_events:
+        rows = [
+            {
+                "Zaman": str(e.get("created_at", ""))[11:19],
+                "Niyet": intent_label(e.get("intent", "")),
+                "Olay": EVENT_LABELS.get(e.get("event_type", ""), str(e.get("event_type", ""))),
+            }
+            for e in reversed(current_events[-15:])
+        ]
+        st.table(rows)
+    else:
+        st.caption("Henüz olay yok.")
+
+c1, c2, c3 = st.columns(3)
+with c1:
+    if st.button("Öğrenmeyi sıfırla", disabled=busy, use_container_width=True):
+        submit("POST", f"/v1/conversations/{cid}/learning/reset", {"consent": enabled})
+with c2:
+    st.download_button(
+        "Olayları JSON indir",
+        json.dumps(export, ensure_ascii=False, indent=2),
+        file_name="intentflow-conversation.json",
+        mime="application/json",
+        use_container_width=True,
+    )
+with c3:
+    if st.button("Öğrenme ayarları", use_container_width=True):
+        st.switch_page("views/settings.py")
+
+with st.container(border=True):
+    st.subheader("Konuşmayı sil")
+    confirm = st.checkbox("Bu konuşmayı ve bağlı verileri silmeyi onayla", key="delete_" + cid)
+    if st.button("Konuşmayı sil", disabled=not confirm or busy):
+        try:
+            api().call("DELETE", f"/v1/conversations/{cid}")
+            st.session_state.cid = None
+            st.rerun()
+        except LocalAPIError as exc:
+            st.error(str(exc))
+
+footer()

@@ -1,0 +1,148 @@
+"""Pure formatting and export-inspection helpers for the Streamlit UI."""
+from __future__ import annotations
+
+import html
+import json
+from acpqe.contracts import INTENTS, LABELS
+
+EVENT_LABELS = {
+    "impression": "Gösterim",
+    "click": "Tıklama",
+    "like": "Uygun",
+    "dislike": "Uygun değil",
+}
+
+_MD_SPECIAL = set("\\`*_{}[]()#+-.!|~$:<>")
+_HTML_SAFE_MAP = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#x27;",
+    "\r": "",
+    "\n": "&#10;",
+    "[": "&#91;",
+    "]": "&#93;",
+    "(": "&#40;",
+    ")": "&#41;",
+    "!": "&#33;",
+    "*": "&#42;",
+    "_": "&#95;",
+    "`": "&#96;",
+    "~": "&#126;",
+    "$": "&#36;",
+    ":": "&#58;",
+    "#": "&#35;",
+}
+
+
+def md_escape(text: object) -> str:
+    """Escape Markdown special characters for Streamlit widget labels."""
+    raw = str(text if text is not None else "")
+    return "".join(f"\\{ch}" if ch in _MD_SPECIAL else ch for ch in raw)
+
+
+def safe_html(text: object) -> str:
+    """Escape HTML and Markdown-active characters in a single pass; never emit raw newlines."""
+    raw = str(text if text is not None else "")
+    return "".join(_HTML_SAFE_MAP.get(ch, ch) for ch in raw)
+
+
+def backend_mode(settings) -> str:
+    return "CPU" if getattr(settings, "N_GPU_LAYERS", 0) == 0 else "CUDA"
+
+
+def intent_label(key: str) -> str:
+    return LABELS.get(key, key)
+
+
+def mib(byte_count) -> str:
+    if byte_count is None:
+        return "—"
+    return f"{byte_count / 1048576:.0f} MiB"
+
+
+def short_hash(value: object, n: int = 12) -> str:
+    text = str(value if value is not None else "")
+    return text[:n] if len(text) > n else text
+
+
+def _parse_payload(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return json.loads(value)
+        except ValueError:
+            return {}
+    return {}
+
+
+def find_snapshot(export: dict | None, turn_id: str | None) -> dict | None:
+    if not export:
+        return None
+    snapshots = export.get("context_snapshots") or []
+    if not snapshots:
+        return None
+    selected = None
+    if turn_id:
+        for row in snapshots:
+            if row.get("turn_id") == turn_id:
+                selected = row
+                break
+    if selected is None:
+        selected = snapshots[-1]
+    result = dict(selected)
+    result["data"] = _parse_payload(selected.get("payload"))
+    return result
+
+
+def find_prediction(export: dict | None, snapshot_id: str | None) -> dict | None:
+    if not export or not snapshot_id:
+        return None
+    for row in export.get("intent_predictions") or []:
+        if row.get("snapshot_id") == snapshot_id:
+            result = dict(row)
+            result["data"] = _parse_payload(row.get("payload"))
+            return result
+    return None
+
+
+def latest_expanded(export: dict | None) -> tuple[dict | None, dict | None]:
+    if not export:
+        return None, None
+    for turn in reversed(export.get("turns") or []):
+        expanded = turn.get("expanded_prompt")
+        if expanded:
+            return turn, expanded
+    return None, None
+
+
+def event_counts(events: list[dict] | None, epoch: int) -> dict[str, dict[str, int]]:
+    """Display-only counts grouped by intent for the active learning epoch."""
+    counts = {
+        key: {"impressions": 0, "clicks": 0, "likes": 0, "dislikes": 0}
+        for key in INTENTS
+    }
+    mapping = {
+        "impression": "impressions",
+        "click": "clicks",
+        "like": "likes",
+        "dislike": "dislikes",
+    }
+    for row in events or []:
+        if row.get("epoch") != epoch:
+            continue
+        intent = row.get("intent")
+        field = mapping.get(row.get("event_type"))
+        if intent in counts and field:
+            counts[intent][field] += 1
+    return counts
+
+
+def latest_metrics(model_runs: list[dict] | None) -> dict:
+    for run in reversed(model_runs or []):
+        meta = run.get("metadata") or {}
+        if isinstance(meta, dict) and "latency_ms" in meta:
+            return meta
+    return {}
