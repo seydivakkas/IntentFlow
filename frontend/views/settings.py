@@ -4,11 +4,12 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 import streamlit as st
-from frontend.common import footer, line, page_header, settings, stacked_bar
+from frontend.common import footer, line, page_header, ranking_bar, settings, stacked_bar, view
 from frontend.formatting import backend_mode
 
 page_header("P08 · CONFIGURATION", "Gelişmiş ayarlar")
 cfg = settings()
+runtime = ((view().get("health") or {}).get("runtime")) or {}
 
 
 def _sync_scores() -> None:
@@ -51,8 +52,9 @@ with tabs[2]:
 with tabs[3]:
     with st.container(border=True):
         st.subheader("Adaptive Ranking")
+        ranking_bar(runtime.get("ranking_weights"))
         st.write(
-            "Sıralama backend'de `rank.v1` deterministik formülüyle çalışır; "
+            f"Sıralama backend'de `{runtime.get('ranking_version', 'rank.v1')}` deterministik formülüyle çalışır; "
             "ağırlıklar yapılandırma veya arayüz üzerinden değiştirilemez."
         )
 

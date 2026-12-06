@@ -24,27 +24,27 @@ from frontend.formatting import (
     intent_label,
     latest_expanded,
     md_escape,
+    model_display_name,
     parse_prompt_sections,
     safe_html,
-)
-
-STARTER_PROMPTS = (
-    "Binary Search nedir?",
-    "SQL indeksleri nasıl çalışır?",
-    "REST ve GraphQL farkı nedir?",
 )
 
 page_header("P01 · WORKSPACE", "Akıllı sohbet")
 
 ctx = view()
 cfg = settings()
+health = ctx.get("health")
+m_name = model_display_name(cfg, health)
 busy = st.session_state.pending is not None
 
 top_left, top_mid, top_right = st.columns([2.2, 1.1, 1.1], vertical_alignment="center")
 with top_left:
-    pill(f"Qwen3.5-2B · {backend_mode(cfg)}")
+    data_pre = ctx.get("data") or {}
+    convo_pre = data_pre.get("conversation") or {}
+    learn_txt = "Açık" if convo_pre.get("consent") else "Kapalı"
+    pill(f"{m_name} · {backend_mode(cfg)} · Öğrenme: {learn_txt}", accent=True)
 with top_mid:
-    insp_label = "Inspector'ı kapat" if st.session_state.inspector_open else "Canlı Inspector"
+    insp_label = "Inspector'ı kapat" if st.session_state.inspector_open else "Inspector"
     if st.button(insp_label, key="toggle_inspector", use_container_width=True):
         st.session_state.inspector_open = not st.session_state.inspector_open
         st.rerun()
@@ -80,8 +80,8 @@ if not cid or not data:
 
 def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
     with st.container(border=True):
-        st.subheader("Canlı Inspector")
-        t_ctx, t_rank, t_prompt = st.tabs(["Bağlam", "Skor", "Prompt"])
+        st.subheader("Canlı Boru Hattı")
+        t_ctx, t_rank, t_prompt = st.tabs(["Bağlam", "Skorlar", "Prompt"])
         export = load_export(conv_id) if (latest_turn or st.session_state.inspector_open) else None
 
         with t_ctx:
@@ -136,7 +136,7 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
                 st.caption("Henüz genişletilmiş prompt yok.")
             else:
                 st.caption(
-                    f"Şablon: {expanded_data.get('template_version', 'expand.v1')} · "
+                    f"Şablon: {expanded_data.get('template_version', '—')} · "
                     f"Token: {expanded_data.get('token_count', '—')}"
                 )
                 for title, body in parse_prompt_sections(expanded_data.get("text", ""))[:3]:
@@ -162,23 +162,19 @@ else:
 
 with main_col:
     if not messages:
-        st.caption("Yeni bir sorguyla başlayın veya aşağıdaki örneklerden birini seçin:")
-        scols = st.columns(len(STARTER_PROMPTS))
-        for idx, (col, prompt_text) in enumerate(zip(scols, STARTER_PROMPTS)):
-            with col:
-                if st.button(prompt_text, key=f"starter_{idx}", use_container_width=True, disabled=busy):
-                    submit(
-                        "POST",
-                        f"/v1/conversations/{cid}/messages",
-                        {"query": prompt_text, "request_key": uuid4().hex},
-                    )
+        html(
+            "<div class='if-empty'>"
+            f"<h3>{safe_html(m_name)} Çalışma Alanı</h3>"
+            "<p class='muted'>Sorgunuzu aşağıya yazarak yerel model akışını başlatın.</p>"
+            "</div>"
+        )
     else:
         for row in messages:
             role = row["role"]
             avatar = ":material/person:" if role == "user" else ":material/auto_awesome:"
             with st.chat_message(role, avatar=avatar):
                 if role != "user":
-                    st.caption("INTENTFLOW · QWEN3.5-2B")
+                    st.caption(f"INTENTFLOW · {m_name.upper()}")
                 # Plain text prevents model-produced markdown URLs/images from loading resources.
                 st.text(row["content"])
 
@@ -198,7 +194,7 @@ with main_col:
                         st.switch_page("views/prompt.py")
 
         if latest.get("status") == "complete" and len(latest.get("suggestions") or []) == 3:
-            st.subheader("Sonraki adımlar")
+            st.subheader("Sonraki adım önerileri")
             st.caption("3 yerel öneri")
             cols = st.columns(3)
             for col, card in zip(cols, latest["suggestions"]):
@@ -243,7 +239,7 @@ if insp_col is not None:
     with insp_col:
         _render_inspector(cid, latest)
 
-query = st.chat_input("Qwen3.5-2B'ye sorun...", disabled=busy)
+query = st.chat_input(f"{m_name} modeline sorun...", disabled=busy)
 if query:
     submit("POST", f"/v1/conversations/{cid}/messages", {"query": query, "request_key": uuid4().hex})
 

@@ -4,22 +4,30 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 import json
+import tempfile
 import unittest
 
+from acpqe.adaptive_ranking import rank
+from acpqe.contracts import CandidateQuery, ContextSnapshot, IntentResult
+from backend.service import Service
 from frontend.formatting import (
     backend_mode,
     event_counts,
     find_prediction,
     find_snapshot,
+    format_bytes,
     latest_expanded,
     latest_metrics,
     md_escape,
     mib,
+    model_display_name,
     parse_prompt_sections,
     safe_html,
     short_hash,
 )
 from frontend.theme import theme_css
+from llm import GenerationResult, Settings
+from memory.database import Database
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -47,14 +55,54 @@ class FrontendUITests(unittest.TestCase):
             self.assertNotIn("http", css.lower())
             self.assertNotIn("@import", css.lower())
             self.assertNotIn("url(", css.lower())
-        self.assertIn("#08776c", theme_css("light"))
-        self.assertIn("#08776c", theme_css("auto"))
-        self.assertIn("#5eead4", theme_css("dark"))
+        self.assertIn("#0d8a7e", theme_css("light"))
+        self.assertIn("#0d8a7e", theme_css("auto"))
+        self.assertIn("#2dd4bf", theme_css("dark"))
 
-    def test_backend_mode(self):
+    def test_backend_mode_and_model_display(self):
         self.assertEqual(backend_mode(SimpleNamespace(N_GPU_LAYERS=0)), "CPU")
         self.assertEqual(backend_mode(SimpleNamespace(N_GPU_LAYERS=-1)), "CUDA")
         self.assertEqual(backend_mode(SimpleNamespace(N_GPU_LAYERS=20)), "CUDA")
+        self.assertEqual(
+            model_display_name(SimpleNamespace(MODEL_PATH="models/MyModel-Q4.gguf", MODEL_VERSION="v1")),
+            "MyModel-Q4",
+        )
+        self.assertEqual(
+            model_display_name(SimpleNamespace(MODEL_PATH="", MODEL_VERSION="v1"), {"model": "fallback-m"}),
+            "fallback-m",
+        )
+        self.assertEqual(format_bytes(None), "—")
+        self.assertEqual(format_bytes(512 * 1048576), "512.0 MiB")
+        self.assertEqual(format_bytes(2 * 1073741824), "2.00 GiB")
+
+    def test_ranking_weights_and_runtime_stats(self):
+        snap = ContextSnapshot(("m1",), "test query", "test answer", (), "", 10, False, "h1")
+        intent = IntentResult("clarify", "practice", 0.8, {}, "rule")
+        cands = [
+            CandidateQuery("1", "a", "practice", "s"),
+            CandidateQuery("2", "b", "compare", "s"),
+            CandidateQuery("3", "c", "summarize", "s"),
+        ]
+        ranked = rank(cands, snap, intent, {})
+        self.assertIn("weights", ranked[0].features)
+        self.assertAlmostEqual(sum(ranked[0].features["weights"].values()), 1.0, places=6)
+
+        class _StubModel:
+            load_metrics = {"cold_start_ms": 12.5}
+            def tokenize(self, text, special=False):
+                return list(text.encode("utf-8"))
+            def generate(self, messages, purpose="answer"):
+                return GenerationResult("ok", {"latency_ms": 50.0, "tokens_per_second_end_to_end": 20.0})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Settings.load(ROOT / "config.example.json")
+            svc = Service(Database(Path(tmp), cfg), _StubModel(), cfg, root=Path(tmp))
+            stats = svc.runtime_stats()
+            self.assertEqual(stats["conversation_count"], 0)
+            self.assertEqual(stats["run_count"], 0)
+            self.assertEqual(stats["load_metrics"]["cold_start_ms"], 12.5)
+            self.assertFalse(stats["model_file_exists"])
+            self.assertIn("ranking_weights", stats)
 
     def test_export_helpers(self):
         export = {
@@ -111,6 +159,8 @@ class FrontendUITests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("http://", text, f"External URL in {path}")
             self.assertNotIn("https://", text, f"External URL in {path}")
+            self.assertNotIn("Qwen3.5-2B", text, f"Hardcoded model name in {path}")
+            self.assertNotIn("Binary Search nedir?", text, f"Static demo query in {path}")
         for path in (frontend_dir / "views").glob("*.py"):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("unsafe_allow_html", text, f"Direct unsafe_allow_html in {path}")

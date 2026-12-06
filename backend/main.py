@@ -57,7 +57,7 @@ def create_app(config_path: Path):
     async def lifespan(app):
         install_guard()
         with LocalModel(settings,root) as model:
-            app.state.service = Service(Database(root,settings),model,settings)
+            app.state.service = Service(Database(root,settings),model,settings,root=root)
             yield
 
     app = FastAPI(title="ACPQE-2B",version="0.1.0",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
@@ -105,7 +105,8 @@ def create_app(config_path: Path):
     @app.get("/v1/health")
     def health():
         return {"status":"ready","system":"ACPQE-2B","model":settings.MODEL_VERSION,
-                "config_hash":settings.config_hash,"real_acceptance":"pending_local_evidence"}
+                "config_hash":settings.config_hash,"real_acceptance":"pending_local_evidence",
+                "runtime":app.state.service.runtime_stats()}
 
     @app.get("/v1/conversations")
     def conversations():

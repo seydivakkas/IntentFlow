@@ -1,6 +1,13 @@
 """M04: deterministic local scoring. No candidate creation or mutation."""
 from .contracts import RankedSuggestion, PipelineError, overlap
 
+WEIGHTS = {
+    "relevance": 0.30,
+    "intent_affinity": 0.25,
+    "learned": 0.35,
+    "novelty": 0.10,
+}
+
 
 def rank(candidates, snapshot, intent, stats):
     if len(candidates) != 3 or len({c.intent for c in candidates}) != 3:
@@ -20,7 +27,8 @@ def rank(candidates, snapshot, intent, stats):
         score = 0.30 * relevance + 0.25 * affinity + 0.35 * learned + 0.10 * novelty
         features = {"relevance": relevance, "intent_affinity": affinity, "learned": learned,
                     "novelty": novelty, "observations": n, "counts": counts,
-                    "weights_version": "rank.v1", "minimum_observations": 3}
+                    "weights_version": "rank.v1", "weights": dict(WEIGHTS),
+                    "minimum_observations": 3}
         scored.append((round(max(0, min(1, score)), 6), c, features))
     scored.sort(key=lambda row: (-row[0], row[1].intent, row[1].label.casefold()))
     return [RankedSuggestion(c, score, i+1, features) for i, (score, c, features) in enumerate(scored)]

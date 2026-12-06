@@ -37,10 +37,10 @@ def main():
         "--client.showErrorDetails=false",
         "--client.toolbarMode=minimal",
         "--theme.base=dark",
-        "--theme.primaryColor=#5eead4",
-        "--theme.backgroundColor=#0b1019",
-        "--theme.secondaryBackgroundColor=#111a28",
-        "--theme.textColor=#e1e8f1",
+        "--theme.primaryColor=#2dd4bf",
+        "--theme.backgroundColor=#090e17",
+        "--theme.secondaryBackgroundColor=#0d1420",
+        "--theme.textColor=#e6edf5",
     ]
     raise SystemExit(cli.main())
 

@@ -1,6 +1,8 @@
 """Transactional end-to-end ACPQE-2B turn orchestration."""
 from dataclasses import asdict
 import json
+import math
+from pathlib import Path
 from threading import RLock
 from acpqe import context_intelligence as context, intent_prediction as intents
 from acpqe import next_query_generation as candidates, adaptive_ranking as ranking
@@ -10,11 +12,13 @@ from acpqe.contracts import (PipelineError, ContextSnapshot, CandidateQuery, obj
 from acpqe.templates import REGISTRY, ANSWER, EXPAND
 from memory.database import Database, uid, now
 from llm.config import FoundationError
+from llm.offline import blocked_attempts
 
 
 class Service:
-    def __init__(self, db: Database, model, settings):
+    def __init__(self, db: Database, model, settings, root: Path | None = None):
         self.db, self.model, self.settings = db, model, settings
+        self.root = Path(root) if root is not None else None
         self.lock = RLock()
         self.config_id = settings.config_hash
         with self.db.transaction(write=True) as c:
@@ -260,3 +264,58 @@ class Service:
         finally:
             c.close()
         return {"deleted":True}
+
+    def runtime_stats(self):
+        with self.db.transaction() as c:
+            conversation_count = c.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+            turn_count = c.execute("SELECT COUNT(*) FROM turns").fetchone()[0]
+            rows = c.execute("SELECT metadata FROM model_runs").fetchall()
+        latencies = []
+        tps_values = []
+        peak_rss = None
+        peak_vram = None
+        for (raw,) in rows:
+            try:
+                meta = json.loads(raw) if raw else {}
+            except ValueError:
+                continue
+            if not isinstance(meta, dict):
+                continue
+            lat = meta.get("latency_ms")
+            if isinstance(lat, (int, float)):
+                latencies.append(float(lat))
+            tps = meta.get("tokens_per_second_end_to_end")
+            if isinstance(tps, (int, float)):
+                tps_values.append(float(tps))
+            rss = meta.get("peak_rss_bytes_sampled")
+            if isinstance(rss, (int, float)):
+                peak_rss = max(peak_rss or 0, int(rss))
+            vram = meta.get("peak_vram_bytes_sampled")
+            if isinstance(vram, (int, float)):
+                peak_vram = max(peak_vram or 0, int(vram))
+        latencies.sort()
+        p95_latency = None
+        if latencies:
+            idx = max(0, min(len(latencies) - 1, math.ceil(0.95 * len(latencies)) - 1))
+            p95_latency = round(latencies[idx], 3)
+        avg_tps = round(sum(tps_values) / len(tps_values), 3) if tps_values else None
+        model_file = (self.root / self.settings.MODEL_PATH) if self.root else Path(self.settings.MODEL_PATH)
+        model_exists = model_file.is_file()
+        model_bytes = model_file.stat().st_size if model_exists else None
+        load_metrics = dict(getattr(self.model, "load_metrics", None) or {})
+        return {
+            "conversation_count": conversation_count,
+            "turn_count": turn_count,
+            "run_count": len(rows),
+            "p95_latency_ms": p95_latency,
+            "avg_tokens_per_second": avg_tps,
+            "peak_rss_bytes": peak_rss,
+            "peak_vram_bytes": peak_vram,
+            "load_metrics": load_metrics,
+            "model_file_exists": model_exists,
+            "model_file_bytes": model_bytes,
+            "blocked_network_attempts": blocked_attempts(),
+            "ranking_version": "rank.v1",
+            "ranking_weights": dict(ranking.WEIGHTS),
+            "minimum_observations": 3,
+        }

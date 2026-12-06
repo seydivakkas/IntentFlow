@@ -4,7 +4,7 @@ from __future__ import annotations
 import streamlit as st
 from backend.client import LocalAPIError
 from frontend.common import api, html, init_state, settings
-from frontend.formatting import backend_mode, safe_html
+from frontend.formatting import backend_mode, model_display_name, safe_html
 from frontend.theme import theme_css
 
 st.set_page_config(
@@ -52,39 +52,48 @@ st.session_state["view"] = {
 }
 
 WORKSPACE_PAGES = [
-    ("◫\u3000Akıllı sohbet", st.Page("views/chat.py", title="Akıllı sohbet", url_path="sohbet", default=True)),
-    ("◎\u3000Bağlam ve niyet", st.Page("views/context.py", title="Bağlam ve niyet", url_path="baglam")),
-    ("≋\u3000Öneri laboratuvarı", st.Page("views/suggestions.py", title="Öneri laboratuvarı", url_path="oneri")),
-    ("⌘\u3000Prompt laboratuvarı", st.Page("views/prompt.py", title="Prompt laboratuvarı", url_path="prompt")),
-    ("◇\u3000Davranışsal bellek", st.Page("views/memory.py", title="Davranışsal bellek", url_path="bellek")),
+    ("P01", "Akıllı sohbet", st.Page("views/chat.py", title="Akıllı sohbet", url_path="sohbet", default=True)),
+    ("P02", "Bağlam ve niyet", st.Page("views/context.py", title="Bağlam ve niyet", url_path="baglam")),
+    ("P03", "Öneri laboratuvarı", st.Page("views/suggestions.py", title="Öneri laboratuvarı", url_path="oneri")),
+    ("P04", "Prompt laboratuvarı", st.Page("views/prompt.py", title="Prompt laboratuvarı", url_path="prompt")),
+    ("P05", "Davranışsal bellek", st.Page("views/memory.py", title="Davranışsal bellek", url_path="bellek")),
 ]
 SYSTEM_PAGES = [
-    ("▥\u3000Sistem ve performans", st.Page("views/system.py", title="Sistem ve performans", url_path="sistem")),
-    ("▣\u3000Model yöneticisi", st.Page("views/model.py", title="Model yöneticisi", url_path="model")),
-    ("⚙\u3000Gelişmiş ayarlar", st.Page("views/settings.py", title="Gelişmiş ayarlar", url_path="ayarlar")),
+    ("P06", "Sistem ve performans", st.Page("views/system.py", title="Sistem ve performans", url_path="sistem")),
+    ("P07", "Model yöneticisi", st.Page("views/model.py", title="Model yöneticisi", url_path="model")),
+    ("P08", "Gelişmiş ayarlar", st.Page("views/settings.py", title="Gelişmiş ayarlar", url_path="ayarlar")),
 ]
 
-all_pages = [p for _, p in WORKSPACE_PAGES + SYSTEM_PAGES]
+all_pages = [p for _, _, p in WORKSPACE_PAGES + SYSTEM_PAGES]
 pg = st.navigation(all_pages, position="hidden")
+
+_CUBE_SVG = (
+    "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' "
+    "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+    "<polygon points='12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2'/>"
+    "<line x1='12' y1='22' x2='12' y2='15.5'/>"
+    "<polyline points='22 8.5 12 15.5 2 8.5'/></svg>"
+)
 
 with st.sidebar:
     html(
-        "<div class='if-brand'><span class='if-accent'>◈</span> IntentFlow"
-        "<br><small>ADAPTIVE LLM STUDIO</small></div>"
+        f"<div class='if-brand-wrap'><div class='if-brand-mark'>{_CUBE_SVG}</div>"
+        "<div><div class='if-brand-title'>IntentFlow</div>"
+        "<div class='if-brand-sub'>LOCAL LLM STUDIO</div></div></div>"
     )
-    html("<div class='if-section'>WORKSPACE</div>")
-    for label, page in WORKSPACE_PAGES:
+    html("<div class='if-section'>Workspace</div>")
+    for code, label, page in WORKSPACE_PAGES:
         if pg.url_path == page.url_path:
-            html(f"<div class='if-nav active'>{safe_html(label)}</div>")
+            html(f"<div class='if-nav active'><span>{safe_html(label)}</span><span class='if-nav-code'>{code}</span></div>")
         else:
-            st.page_link(page, label=label)
+            st.page_link(page, label=f"{label}  ({code})")
 
-    html("<div class='if-section'>SYSTEM</div>")
-    for label, page in SYSTEM_PAGES:
+    html("<div class='if-section'>System</div>")
+    for code, label, page in SYSTEM_PAGES:
         if pg.url_path == page.url_path:
-            html(f"<div class='if-nav active'>{safe_html(label)}</div>")
+            html(f"<div class='if-nav active'><span>{safe_html(label)}</span><span class='if-nav-code'>{code}</span></div>")
         else:
-            st.page_link(page, label=label)
+            st.page_link(page, label=f"{label}  ({code})")
 
     if choices:
         conv_map = {c["id"]: c for c in conversations}
@@ -105,13 +114,18 @@ with st.sidebar:
             st.session_state.cid = chosen
             st.rerun()
 
-    status_label = "Hazır" if api_ok else "Erişilemiyor"
+    m_name = model_display_name(cfg, health)
+    runtime = (health or {}).get("runtime") or {}
+    if api_ok:
+        status_label = f"Hazır · {runtime.get('conversation_count', len(conversations))} konuşma"
+    else:
+        status_label = "Erişilemiyor"
     html(
         "<div class='if-panel'><small>SEÇİLİ PROFİL</small>"
-        "<h3>Qwen3.5-2B</h3>"
+        f"<h3>{safe_html(m_name)}</h3>"
         f"<small>{safe_html(backend_mode(cfg))} · GGUF · {safe_html(status_label)}</small></div>"
     )
-    st.page_link(SYSTEM_PAGES[1][1], label="Model ayrıntıları")
+    st.page_link(SYSTEM_PAGES[1][2], label="Model ayrıntıları")
     st.caption("Python · FastAPI · SQLite · Streamlit")
 
 pg.run()

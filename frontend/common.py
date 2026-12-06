@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 from backend.client import Client, LocalAPIError
 from llm.config import Settings
-from frontend.formatting import intent_label, safe_html
+from frontend.formatting import intent_label, model_display_name, safe_html
 
 THEME_LABELS = {"light": "Gündüz", "dark": "Gece", "auto": "Sistem"}
 
@@ -57,7 +57,8 @@ def send_pending() -> None:
     if pending is None:
         return
     try:
-        with st.spinner("Yerel Qwen3.5-2B çalışıyor..."):
+        m_name = model_display_name(settings(), view().get("health"))
+        with st.spinner(f"Yerel model ({m_name}) çalışıyor..."):
             api().call(pending["method"], pending["path"], pending["body"])
         after_page = pending.get("after_page")
         toast = pending.get("toast")
@@ -147,20 +148,53 @@ def stacked_bar(part_a: int, part_b: int, total: int, label_a: str, label_b: str
     cap = max(int(total), 1)
     a_val = max(0, int(part_a))
     b_val = max(0, int(part_b))
-    over = (a_val + b_val) > cap
+    used = a_val + b_val
+    over = used > cap
     a_pct = min(100.0, (a_val / cap) * 100.0)
     b_pct = min(max(0.0, 100.0 - a_pct), (b_val / cap) * 100.0)
     cls = "if-stack over" if over else "if-stack"
+    rem = max(0, cap - used)
+    usage_pct = (used / cap) * 100.0
+    alert_html = (
+        f"<div class='if-alert-danger'>Limit aşıldı! {used} / {cap} token</div>"
+        if over
+        else f"<div class='if-alert-ok'>Bütçe dengeli · Kapasite kullanımı %{usage_pct:.1f}</div>"
+    )
     html(
         f"<div class='{cls}'>"
-        f"<i class='if-stack-a' style='width:{a_pct:.1f}%'></i>"
-        f"<i class='if-stack-b' style='width:{b_pct:.1f}%'></i>"
+        f"<i style='width:{a_pct:.1f}%;background:var(--if-crel)'></i>"
+        f"<i style='width:{b_pct:.1f}%;background:var(--if-caff)'></i>"
         "</div>"
-        "<div class='if-stack-legend'>"
-        f"<span>{safe_html(label_a)}: {a_val} · {safe_html(label_b)}: {b_val}</span>"
-        f"<span>Toplam: {a_val + b_val} / {cap}</span>"
+        "<div class='if-legend'>"
+        f"<span class='if-legend-item'><i class='if-legend-dot' style='background:var(--if-crel)'></i>{safe_html(label_a)}: <b class='num'>{a_val}</b></span>"
+        f"<span class='if-legend-item'><i class='if-legend-dot' style='background:var(--if-caff)'></i>{safe_html(label_b)}: <b class='num'>{b_val}</b></span>"
+        f"<span class='if-legend-item'><i class='if-legend-dot' style='background:var(--if-button)'></i>Kalan: <b class='num'>{rem}</b></span>"
         "</div>"
+        + alert_html
     )
+
+
+def ranking_bar(weights: dict | None) -> None:
+    if not weights:
+        st.caption("Sıralama ağırlıkları henüz backend tarafından raporlanmadı.")
+        return
+    items = (
+        ("relevance", "Bağlam", "var(--if-crel)"),
+        ("intent_affinity", "Niyet", "var(--if-caff)"),
+        ("learned", "Öğrenme", "var(--if-clrn)"),
+        ("novelty", "Yenilik", "var(--if-cnov)"),
+    )
+    total = sum(max(0.0, float(weights.get(k, 0.0))) for k, _, _ in items) or 1.0
+    segs = []
+    legends = []
+    for key, label, color in items:
+        pct = (max(0.0, float(weights.get(key, 0.0))) / total) * 100.0
+        segs.append(f"<i style='width:{pct:.1f}%;background:{color}'></i>")
+        legends.append(
+            f"<span class='if-legend-item'><i class='if-legend-dot' style='background:{color}'></i>"
+            f"{safe_html(label)}: <b class='num'>%{pct:.1f}</b></span>"
+        )
+    html(f"<div class='if-stack'>{''.join(segs)}</div><div class='if-legend'>{''.join(legends)}</div>")
 
 
 def tile_html(label: str, value: object, note: str = "") -> str:
@@ -196,8 +230,9 @@ def line(left: object, right: object) -> None:
     )
 
 
-def pill(text: object) -> None:
-    html(f"<span class='if-pill'>{safe_html(text)}</span>")
+def pill(text: object, accent: bool = False) -> None:
+    cls = "if-pill if-pill-accent" if accent else "if-pill"
+    html(f"<span class='{cls}'>{safe_html(text)}</span>")
 
 
 def footer() -> None:

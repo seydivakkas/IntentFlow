@@ -5,8 +5,17 @@ import json
 import streamlit as st
 from acpqe.contracts import INTENTS
 from backend.client import LocalAPIError
-from frontend.common import api, footer, line, load_export, page_header, require_conversation, submit, tiles
-from frontend.formatting import EVENT_LABELS, event_counts, intent_label
+from frontend.common import (
+    api,
+    footer,
+    html,
+    load_export,
+    page_header,
+    require_conversation,
+    submit,
+    tiles,
+)
+from frontend.formatting import EVENT_LABELS, event_counts, intent_label, safe_html
 
 page_header("P05 · M06", "Davranışsal bellek")
 cid, data = require_conversation()
@@ -50,9 +59,12 @@ with st.container(border=True):
     st.subheader("Niyet tercihleri")
     for key in INTENTS:
         s = counts[key]
-        line(
-            intent_label(key),
-            f"{s['impressions']} gösterim · {s['clicks'] + s['likes']} olumlu · {s['dislikes']} olumsuz",
+        safe_cls = "".join(ch for ch in key if ch.isalnum() or ch == "_")
+        html(
+            "<div class='if-line'>"
+            f"<span class='if-badge if-intent-{safe_cls}'>{safe_html(intent_label(key))}</span>"
+            f"<small class='num'>{s['impressions']} gösterim · {s['clicks'] + s['likes']} olumlu · {s['dislikes']} olumsuz</small>"
+            "</div>"
         )
 
 with st.container(border=True):

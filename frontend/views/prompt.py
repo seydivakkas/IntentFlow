@@ -30,7 +30,7 @@ else:
     html("<div class='if-arrow'>↓ Dynamic Prompt Expansion ↓</div>")
 
     with st.container(border=True):
-        template_ver = expanded.get("template_version", "expand.v1")
+        template_ver = expanded.get("template_version", "—")
         h_left, h_right = st.columns([3, 1.4], vertical_alignment="center")
         with h_left:
             st.subheader(f"Genişletilmiş prompt · {template_ver}")
@@ -46,13 +46,17 @@ else:
         if mode == "Ham":
             st.code(prompt_text, language=None, wrap_lines=True)
         else:
-            for title, body in parse_prompt_sections(prompt_text):
-                html(
-                    "<div class='if-psec'>"
-                    f"<div class='if-psec-title'>{safe_html(title)}</div>"
-                    f"<div class='if-psec-body'>{safe_html(body)}</div>"
-                    "</div>"
-                )
+            sections = parse_prompt_sections(prompt_text)
+            c1, c2 = st.columns(2)
+            for idx, (title, body) in enumerate(sections):
+                target_col = c1 if idx % 2 == 0 else c2
+                with target_col:
+                    html(
+                        "<div class='if-psec'>"
+                        f"<div class='if-psec-title'>{safe_html(title)}</div>"
+                        f"<div class='if-psec-body'>{safe_html(body)}</div>"
+                        "</div>"
+                    )
         st.caption(
             f"{expanded.get('token_count', '—')} token · "
             f"prompt {short_hash(expanded.get('prompt_hash', ''))} · "
@@ -64,7 +68,7 @@ else:
 tiles([
     ("Token sınırı", cfg.MAX_PROMPT_TOKENS, "Yapılandırma"),
     ("Token sayısı", expanded.get("token_count", "—") if expanded else "—", "Son genişletme"),
-    ("Şablon", expanded.get("template_version", "expand.v1") if expanded else "expand.v1", "M05"),
+    ("Şablon", expanded.get("template_version", "—") if expanded else "—", "M05"),
 ])
 
 footer()

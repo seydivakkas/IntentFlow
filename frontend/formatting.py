@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+from pathlib import Path
 from acpqe.contracts import INTENTS, LABELS
 
 EVENT_LABELS = {
@@ -50,6 +51,24 @@ def safe_html(text: object) -> str:
 
 def backend_mode(settings) -> str:
     return "CPU" if getattr(settings, "N_GPU_LAYERS", 0) == 0 else "CUDA"
+
+
+def model_display_name(settings, health: dict | None = None) -> str:
+    model_path = getattr(settings, "MODEL_PATH", "") or ""
+    stem = Path(model_path).stem if model_path else ""
+    if stem:
+        return stem
+    if health and health.get("model"):
+        return str(health["model"])
+    return str(getattr(settings, "MODEL_VERSION", "local-model"))
+
+
+def format_bytes(byte_count) -> str:
+    if byte_count is None:
+        return "—"
+    if byte_count >= 1073741824:
+        return f"{byte_count / 1073741824:.2f} GiB"
+    return f"{byte_count / 1048576:.1f} MiB"
 
 
 def intent_label(key: str) -> str:
