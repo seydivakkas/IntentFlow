@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 from backend.client import Client, LocalAPIError
 from llm.config import Settings
-from frontend.formatting import safe_html
+from frontend.formatting import intent_label, safe_html
 
 THEME_LABELS = {"light": "Gündüz", "dark": "Gece", "auto": "Sistem"}
 
@@ -27,6 +27,9 @@ def init_state() -> None:
     st.session_state.setdefault("theme_pref", "dark")
     st.session_state.setdefault("show_scores", True)
     st.session_state.setdefault("show_prompt", True)
+    st.session_state.setdefault("inspector_open", False)
+    st.session_state.setdefault("last_consent", False)
+    st.session_state.setdefault("toast_msg", None)
 
 
 def html(markup: str) -> None:
@@ -38,12 +41,13 @@ def view() -> dict:
     return st.session_state.get("view", {})
 
 
-def submit(method: str, path: str, body=None, after_page: str | None = None) -> None:
+def submit(method: str, path: str, body=None, after_page: str | None = None, toast: str | None = None) -> None:
     st.session_state.pending = {
         "method": method,
         "path": path,
         "body": body,
         "after_page": after_page,
+        "toast": toast,
     }
     send_pending()
 
@@ -56,7 +60,10 @@ def send_pending() -> None:
         with st.spinner("Yerel Qwen3.5-2B çalışıyor..."):
             api().call(pending["method"], pending["path"], pending["body"])
         after_page = pending.get("after_page")
+        toast = pending.get("toast")
         st.session_state.pending = None
+        if toast:
+            st.session_state.toast_msg = toast
         if after_page:
             st.switch_page(after_page)
         else:
@@ -93,7 +100,7 @@ def _on_theme_change() -> None:
 
 
 def page_header(code: str, title: str) -> None:
-    left, right = st.columns([3, 2], vertical_alignment="bottom")
+    left, right, info_col = st.columns([3, 1.7, 0.9], vertical_alignment="bottom")
     with left:
         html(
             f"<div class='if-top'><small>{safe_html(code)}</small>"
@@ -109,10 +116,16 @@ def page_header(code: str, title: str) -> None:
             label_visibility="collapsed",
             on_change=_on_theme_change,
         )
-    html(
-        "<div class='if-notice'>Veriler yalnızca bu cihazda kalır. "
-        "Öğrenme yalnız açık izinle yerel öneri sıralamasını değiştirir; model eğitilmez.</div>"
-    )
+    with info_col:
+        with st.popover("Yerel Mod", use_container_width=True):
+            st.caption(
+                "Veriler yalnızca bu cihazda kalır. Öğrenme yalnız açık izinle "
+                "yerel öneri sıralamasını değiştirir; model eğitilmez."
+            )
+    toast_msg = st.session_state.get("toast_msg")
+    if toast_msg:
+        st.session_state.toast_msg = None
+        st.toast(toast_msg)
     if st.session_state.pending is not None:
         st.warning(
             "Önceki isteğin sonucu kesinleşmedi. Aynı istek kimliğiyle yeniden dene veya konuşmayı yenile."
@@ -123,6 +136,31 @@ def page_header(code: str, title: str) -> None:
         if c2.button("Bekleyen isteği bırak ve yenile"):
             st.session_state.pending = None
             st.rerun()
+
+
+def intent_badge(key: str) -> None:
+    safe_cls = "".join(ch for ch in str(key) if ch.isalnum() or ch == "_")
+    html(f"<span class='if-badge if-intent-{safe_cls}'>{safe_html(intent_label(key))}</span>")
+
+
+def stacked_bar(part_a: int, part_b: int, total: int, label_a: str, label_b: str) -> None:
+    cap = max(int(total), 1)
+    a_val = max(0, int(part_a))
+    b_val = max(0, int(part_b))
+    over = (a_val + b_val) > cap
+    a_pct = min(100.0, (a_val / cap) * 100.0)
+    b_pct = min(max(0.0, 100.0 - a_pct), (b_val / cap) * 100.0)
+    cls = "if-stack over" if over else "if-stack"
+    html(
+        f"<div class='{cls}'>"
+        f"<i class='if-stack-a' style='width:{a_pct:.1f}%'></i>"
+        f"<i class='if-stack-b' style='width:{b_pct:.1f}%'></i>"
+        "</div>"
+        "<div class='if-stack-legend'>"
+        f"<span>{safe_html(label_a)}: {a_val} · {safe_html(label_b)}: {b_val}</span>"
+        f"<span>Toplam: {a_val + b_val} / {cap}</span>"
+        "</div>"
+    )
 
 
 def tile_html(label: str, value: object, note: str = "") -> str:

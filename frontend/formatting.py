@@ -146,3 +146,40 @@ def latest_metrics(model_runs: list[dict] | None) -> dict:
         if isinstance(meta, dict) and "latency_ms" in meta:
             return meta
     return {}
+
+
+_PROMPT_HEADINGS = (
+    "GÖREV",
+    "BAĞLAM",
+    "NİYET",
+    "ÇIKTI",
+    "KISITLAR",
+    "MODEL PROFİLİ",
+)
+
+
+def parse_prompt_sections(text: object) -> list[tuple[str, str]]:
+    """Split expand.v1 prompt text into (heading, body) pairs for structured view."""
+    raw = str(text if text is not None else "").replace("\r\n", "\n").strip()
+    if not raw:
+        return []
+    sections: list[tuple[str, str]] = []
+    current_title: str | None = None
+    buf: list[str] = []
+    for line in raw.split("\n"):
+        stripped = line.strip()
+        if stripped in _PROMPT_HEADINGS:
+            if current_title is not None:
+                sections.append((current_title, "\n".join(buf).strip()))
+            elif any(b.strip() for b in buf):
+                sections.append(("PROMPT", "\n".join(buf).strip()))
+            current_title = stripped
+            buf = []
+        else:
+            buf.append(line)
+    if current_title is not None:
+        sections.append((current_title, "\n".join(buf).strip()))
+    elif raw:
+        sections.append(("PROMPT", raw))
+    return sections
+

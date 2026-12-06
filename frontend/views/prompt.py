@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 from frontend.common import footer, html, load_export, page_header, require_conversation, settings, tiles
-from frontend.formatting import latest_expanded, short_hash
+from frontend.formatting import latest_expanded, parse_prompt_sections, safe_html, short_hash
 
 page_header("P04 · M05", "Prompt genişletme laboratuvarı")
 cid, _ = require_conversation()
@@ -31,8 +31,28 @@ else:
 
     with st.container(border=True):
         template_ver = expanded.get("template_version", "expand.v1")
-        st.subheader(f"Genişletilmiş prompt · {template_ver}")
-        st.code(expanded.get("text", ""), language=None, wrap_lines=True)
+        h_left, h_right = st.columns([3, 1.4], vertical_alignment="center")
+        with h_left:
+            st.subheader(f"Genişletilmiş prompt · {template_ver}")
+        with h_right:
+            mode = st.segmented_control(
+                "Görünüm",
+                ["Yapılandırılmış", "Ham"],
+                default="Yapılandırılmış",
+                key="p04_view_mode",
+                label_visibility="collapsed",
+            )
+        prompt_text = expanded.get("text", "")
+        if mode == "Ham":
+            st.code(prompt_text, language=None, wrap_lines=True)
+        else:
+            for title, body in parse_prompt_sections(prompt_text):
+                html(
+                    "<div class='if-psec'>"
+                    f"<div class='if-psec-title'>{safe_html(title)}</div>"
+                    f"<div class='if-psec-body'>{safe_html(body)}</div>"
+                    "</div>"
+                )
         st.caption(
             f"{expanded.get('token_count', '—')} token · "
             f"prompt {short_hash(expanded.get('prompt_hash', ''))} · "

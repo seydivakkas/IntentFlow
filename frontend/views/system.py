@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import streamlit as st
-from frontend.common import bar, footer, line, page_header, settings, tiles, view
+from frontend.common import footer, line, page_header, settings, stacked_bar, tiles, view
 from frontend.formatting import backend_mode, latest_metrics, mib, short_hash
 
 page_header("P06 · RUNTIME", "Sistem ve performans")
@@ -48,9 +48,7 @@ tiles([
 
 with st.container(border=True):
     st.subheader("Kaynak bütçesi")
-    budget_used = cfg.MAX_CONTEXT_TOKENS + cfg.MAX_RESPONSE_TOKENS
-    st.caption(f"Girdi + maksimum yanıt: {budget_used} / {cfg.N_CTX}")
-    bar(budget_used / max(cfg.N_CTX, 1))
+    stacked_bar(cfg.MAX_CONTEXT_TOKENS, cfg.MAX_RESPONSE_TOKENS, cfg.N_CTX, "Bağlam", "Yanıt")
     line("TARGET_P95_MS", f"{cfg.TARGET_P95_MS} ms")
     line("MAX_RSS_MIB", f"{cfg.MAX_RSS_MIB} MiB")
     line("MAX_VRAM_MIB", f"{cfg.MAX_VRAM_MIB} MiB")

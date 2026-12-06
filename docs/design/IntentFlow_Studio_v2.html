@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IntentFlow — Local LLM Studio v2</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1019;--side:#111a28;--panel:#141e2c;--field:#0e1724;--border:#2a374b;--text:#e1e8f1;--muted:#a0b0c4;--accent:#5eead4;--accentbg:#173d40;--button:#1d2a3b;--primary:#103b35;--warn:#e8d7a7;--warnbg:#282519;--warnborder:#50452b;--bubble:#27394c;--shadow:0 12px 35px #0002}
+html[data-theme=light]{color-scheme:light;--bg:#f5f7fb;--side:#fff;--panel:#fff;--field:#f5f7fb;--border:#d9e1eb;--text:#172334;--muted:#52657a;--accent:#08776c;--accentbg:#dcf5ef;--button:#edf2f7;--primary:#fff;--warn:#725414;--warnbg:#fff8e7;--warnborder:#e9d5a3;--bubble:#e2ecf8;--shadow:0 10px 30px #2d476510}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,-apple-system,sans-serif}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num,th,td,.metric,.score,.kbd{font-variant-numeric:tabular-nums}
+.shell{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh}
+aside{position:sticky;top:0;height:100vh;background:var(--side);border-right:1px solid var(--border);padding:20px 14px;display:flex;flex-direction:column;gap:4px;overflow:auto;z-index:20}
+.brand{font-size:25px;font-weight:800;letter-spacing:-1.2px;padding:3px 9px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.accent{color:var(--accent)}
+small,.muted{color:var(--muted);font-size:12px}
+.section{font-size:10px;letter-spacing:1.8px;color:var(--muted);padding:14px 10px 4px;font-weight:600}
+.nav{background:transparent;border:0;text-align:left;color:var(--muted);border-radius:8px;padding:10px;font-weight:550;display:flex;align-items:center;gap:10px;width:100%}
+.nav svg,.icon{width:16px;height:16px;flex:0 0 16px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.nav.active{background:var(--accentbg);color:var(--accent)}
+.nav:hover{background:var(--button);color:var(--text)}
+main{padding:24px clamp(16px,3.5vw,44px);max-width:1440px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px;min-width:0;min-height:100vh}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--border);padding-bottom:14px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(20px,2.8vw,28px);letter-spacing:-.7px}
+h3{font-size:15px;margin-bottom:8px}
+p{margin:6px 0}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px 18px;min-width:0;overflow-wrap:anywhere;box-shadow:var(--shadow)}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.metric{font-size:24px;font-weight:700;letter-spacing:-.6px;margin:4px 0;overflow-wrap:anywhere}
+.pill{border:1px solid var(--border);border-radius:20px;padding:4px 10px;color:var(--muted);font-size:11px;display:inline-flex;align-items:center;gap:6px;background:var(--panel)}
+.pill.warn{background:var(--warnbg);border-color:var(--warnborder);color:var(--warn)}
+.spread{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.primary,.secondary,.danger,.ghost{border-radius:8px;padding:8px 13px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.primary{background:var(--accent);border:1px solid var(--accent);color:var(--primary)}
+.secondary,.danger{background:var(--button);border:1px solid var(--border);color:var(--text)}
+.ghost{background:transparent;border:1px solid var(--border);color:var(--muted);padding:6px 10px;font-size:12px}
+.danger{color:var(--warn)}
+.secondary:hover,.ghost:hover{border-color:var(--accent);color:var(--text)}
+.chat-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;flex:1;min-height:0}
+.chat-layout.with-inspector{grid-template-columns:minmax(0,1.7fr) minmax(290px,1fr);align-items:start}
+.chat-stage{display:flex;flex-direction:column;gap:14px;min-height:calc(100vh - 210px)}
+.history{display:flex;flex-direction:column;gap:14px;flex:1;overflow:auto;padding:6px 2px;min-height:220px}
+.user{align-self:flex-end;max-width:88%;padding:11px 15px;background:var(--bubble);border-radius:14px 14px 4px 14px;overflow-wrap:anywhere;white-space:pre-wrap}
+.answer{padding:8px 4px;white-space:pre-wrap;overflow-wrap:anywhere}
+.answer b{font-size:11px;color:var(--accent)}
+.starter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0}
+.starter{background:var(--panel);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:12px;text-align:left}
+.starter:hover{border-color:var(--accent);background:var(--accentbg)}
+.suggestion{background:var(--accentbg);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:13px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;min-height:142px}
+.suggestion:hover{border-color:var(--accent)}
+.s-title{background:transparent;border:0;color:var(--text);text-align:left;padding:0;font-weight:600;line-height:1.4;width:100%}
+.s-title:hover{color:var(--accent)}
+.badge{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:2px 8px;border:1px solid var(--border)}
+.i-clarify{background:rgba(56,189,248,.16);color:#38bdf8;border-color:rgba(56,189,248,.4)}
+.i-practice{background:rgba(94,234,212,.16);color:var(--accent);border-color:rgba(94,234,212,.45)}
+.i-compare{background:rgba(167,139,250,.16);color:#a78bfa;border-color:rgba(167,139,250,.4)}
+.i-summarize{background:rgba(251,191,36,.16);color:#d97706;border-color:rgba(251,191,36,.4)}
+.i-expand{background:rgba(96,165,250,.16);color:#60a5fa;border-color:rgba(96,165,250,.4)}
+.i-verify{background:rgba(52,211,153,.16);color:#10b981;border-color:rgba(52,211,153,.4)}
+.i-next_step{background:rgba(244,114,182,.16);color:#ec4899;border-color:rgba(244,114,182,.4)}
+.i-alternative{background:rgba(251,146,60,.16);color:#f97316;border-color:rgba(251,146,60,.4)}
+.i-transform{background:rgba(45,212,191,.16);color:#14b8a6;border-color:rgba(45,212,191,.4)}
+.composer{position:sticky;bottom:10px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;gap:9px;align-items:flex-end;box-shadow:var(--shadow);z-index:5}
+.composer textarea{flex:1;min-height:42px;max-height:160px;resize:none;border:0;background:transparent;padding:6px 8px;color:var(--text);outline:none}
+.inspector{position:sticky;top:20px;max-height:calc(100vh - 40px);overflow:auto}
+input:not([type=range]):not([type=checkbox]),select,textarea.box{background:var(--field);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px;width:100%;min-width:0}
+.bar{height:7px;border-radius:9px;background:var(--button);overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:8px}
+.stack{height:10px;border-radius:9px;background:var(--button);overflow:hidden;display:flex;margin:8px 0}
+.stack>i{display:block;height:100%}
+.stack.over>i{background:var(--warn)!important}
+.line{padding:10px 0;border-bottom:1px solid var(--border)}
+.line:last-child{border:0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:14px;font:13px/1.6 ui-monospace,Consolas,monospace;margin:8px 0 0}
+.psec{background:var(--field);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin:8px 0}
+.psec-t{font-size:11px;letter-spacing:1.2px;font-weight:700;color:var(--accent);margin-bottom:5px}
+.psec-b{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,Consolas,monospace}
+.field{margin:14px 0;padding:8px 10px;border-radius:8px;border:1px solid transparent}
+.field.dirty{border-color:var(--warnborder);background:var(--warnbg)}
+.field label{display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:5px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=checkbox]{accent-color:var(--accent)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{border:1px solid var(--border);border-radius:8px;background:var(--panel);padding:7px 12px;color:var(--muted)}
+.tab.active{background:var(--accentbg);color:var(--accent);border-color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;border-bottom:1px solid var(--border);padding:9px 6px}
+th{color:var(--muted)}
+.activeModel{border:2px solid var(--accent)}
+.footer{margin-top:auto;padding:16px 0;color:var(--muted);font-size:11px;border-top:1px solid var(--border)}
+.sidebottom{margin-top:auto;display:flex;flex-direction:column;gap:10px}
+.theme{display:flex;gap:4px;flex-wrap:wrap}
+.theme button{padding:6px 10px;font-size:12px}
+.theme button[aria-pressed=true]{background:var(--accentbg);color:var(--accent);border-color:var(--accent)}
+.kbd{border:1px solid var(--border);border-radius:5px;padding:1px 6px;font-size:11px;color:var(--muted);background:var(--field)}
+.popover-wrap{position:relative}
+.popover{position:absolute;right:0;top:calc(100% + 6px);width:290px;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px;box-shadow:var(--shadow);z-index:40}
+.toast-stack{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:60;pointer-events:none}
+.toast{background:var(--panel);border:1px solid var(--accent);color:var(--text);padding:10px 14px;border-radius:10px;box-shadow:var(--shadow);font-size:13px;pointer-events:auto}
+.dirty-bar{position:sticky;bottom:10px;background:var(--warnbg);border:1px solid var(--warnborder);color:var(--warn);border-radius:10px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;z-index:15;box-shadow:var(--shadow)}
+.modal-backdrop{position:fixed;inset:0;background:#0007;display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;z-index:80}
+.modal{width:min(540px,92vw);background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:8px}
+.cmd-item{width:100%;text-align:left;background:transparent;border:1px solid transparent;color:var(--text);padding:9px 10px;border-radius:8px;display:flex;justify-content:space-between;align-items:center}
+.cmd-item:hover{background:var(--accentbg);border-color:var(--accent);color:var(--accent)}
+.mobile-bar{display:none;background:var(--side);border-bottom:1px solid var(--border);padding:10px 14px;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:30}
+.drawer-backdrop{display:none;position:fixed;inset:0;background:#0006;z-index:25}
+@media(max-width:980px){.chat-layout.with-inspector{grid-template-columns:1fr}.inspector{position:static;max-height:none}}
+@media(max-width:800px){
+  .shell{grid-template-columns:1fr}
+  .mobile-bar{display:flex}
+  aside{position:fixed;left:-270px;top:0;width:260px;height:100vh;transition:left .18s ease}
+  body.drawer-open aside{left:0}
+  body.drawer-open .drawer-backdrop{display:block}
+  .tiles,.starter-grid,.two{grid-template-columns:1fr}
+  main{padding:16px}
+}
+</style>
+</head>
+<body>
+<div class="mobile-bar">
+  <button class="secondary" id="drawerBtn" aria-label="Menüyü aç">☰ Menü</button>
+  <strong><span class="accent">◈</span> IntentFlow</strong>
+  <button class="ghost" id="mobilePaletteBtn">⌘K</button>
+</div>
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<div class="shell">
+  <aside id="sidebar">
+    <div class="brand">
+      <div><span class="accent">◈</span> IntentFlow<br><small>ADAPTIVE LLM STUDIO</small></div>
+    </div>
+    <div class="section">WORKSPACE</div>
+    <div id="nav-workspace"></div>
+    <div class="section">SYSTEM</div>
+    <div id="nav-system"></div>
+    <div class="sidebottom" id="side"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<div class="toast-stack" id="toasts" aria-live="polite"></div>
+<div id="modalRoot"></div>
+
+<script>
+(() => {
+  'use strict';
+  const main = document.querySelector('#main');
+  const side = document.querySelector('#side');
+  const toastsEl = document.querySelector('#toasts');
+  const modalRoot = document.querySelector('#modalRoot');
+
+  const ICONS = {
+    0: '<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    1: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>',
+    2: '<svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h12"/></svg>',
+    3: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h14"/></svg>',
+    4: '<svg viewBox="0 0 24 24"><path d="M12 2l8 4.5v11L12 22l-8-4.5v-11z"/></svg>',
+    5: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 14l3-3 3 2 4-5"/></svg>',
+    6: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg>',
+    7: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
+  };
+
+  const navNames = ['Akıllı sohbet', 'Bağlam ve niyet', 'Öneri laboratuvarı', 'Prompt laboratuvarı', 'Davranışsal bellek', 'Sistem ve performans', 'Model yöneticisi', 'Gelişmiş ayarlar'];
+  const titles = ['Akıllı sohbet', 'Bağlam ve niyet analizi', 'Öneri ve sıralama laboratuvarı', 'Prompt genişletme laboratuvarı', 'Davranışsal bellek', 'Sistem ve performans', 'Yerel model yöneticisi', 'Gelişmiş ayarlar'];
+  const codes = ['WORKSPACE', 'M01 / M02', 'M03 / M04', 'M05', 'M06', 'RUNTIME', 'MODEL REGISTRY', 'CONFIGURATION'];
+  const profiles = [
+    { id: 'qwen', name: 'Qwen3.5-2B', size: '2B', path: 'models/Qwen3.5-2B-Q4_K_M.gguf', note: 'Mevcut repo kapsamındaki model' },
+    { id: 'qwen25', name: 'Qwen2.5-3B-Instruct', size: '3B', path: 'models/qwen2.5-3b.gguf', note: 'Alternatif profil · doğrulanmadı' },
+    { id: 'llama', name: 'Llama 3.2 3B Instruct', size: '3B', path: 'models/llama-3.2-3b.gguf', note: 'Alternatif profil · doğrulanmadı' },
+    { id: 'gemma', name: 'Gemma 3 4B IT', size: '4B', path: 'models/gemma-3-4b.gguf', note: 'Alternatif profil · doğrulanmadı' },
+    { id: 'custom', name: 'Özel yerel GGUF', size: '—', path: 'models/custom.gguf', note: 'Kullanıcı tanımlı profil' }
+  ];
+  const defaults = {
+    model: 'qwen', customName: 'Özel yerel GGUF', path: profiles[0].path, checksum: '',
+    backend: 'CUDA', gpuLayers: -1, threads: 6, temperature: 0, topP: .95, seed: 42,
+    nCtx: 4096, context: 3072, response: 512, prompt: 1024, suggestion: 256,
+    history: 5, threshold: .6, retries: 1, fallback: true, style: 'Dengeli',
+    language: 'Türkçe', format: 'Yapılandırılmış açıklama',
+    relevance: 30, affinity: 25, learned: 35, novelty: 10, minObservations: 3, smoothing: 4
+  };
+  const prefsDefaults = { showScores: true, showPrompt: true };
+  const clone = v => JSON.parse(JSON.stringify(v));
+  let cfg = clone(defaults), draft = clone(defaults);
+  let prefs = clone(prefsDefaults);
+  try {
+    const savedPrefs = JSON.parse(localStorage.getItem('intentflow.prefs') || 'null');
+    if (savedPrefs) prefs = { ...prefsDefaults, ...savedPrefs };
+  } catch (e) {}
+
+  let page = 0, tab = 0, inspTab = 0, inspectorOpen = true, promptRaw = false, protoOpen = false, paletteOpen = false;
+  let consent = false, epoch = 0, events = [], turn = 1, chosen = null, topic = 'Binary Search', query = 'Binary Search nedir?', theme = 'dark';
+  let history = [
+    { role: 'user', text: query },
+    { role: 'assistant', text: "Örnek yanıt: Binary Search, sıralı bir dizide arama aralığını her adımda yarıya indirir. Zaman karmaşıklığı O(log n)'dir." }
+  ];
+
+  const groups = { clarify: 'Netleştirme', practice: 'Alıştırma', compare: 'Karşılaştırma', summarize: 'Özetleme', expand: 'Genişletme', verify: 'Doğrulama', next_step: 'Sonraki adım', alternative: 'Alternatif', transform: 'Dönüştürme' };
+  const trans = { clarify: 'practice', practice: 'verify', compare: 'alternative', summarize: 'expand', expand: 'practice', verify: 'next_step', next_step: 'verify', alternative: 'compare', transform: 'verify' };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const btn = (t, a, cls = 'secondary', dis = false) => `<button class="${cls}" data-act="${esc(a)}" ${dis ? 'disabled' : ''}>${esc(t)}</button>`;
+  const tile = (l, v, n = '') => `<div class="panel"><small>${esc(l)}</small><div class="metric">${esc(v)}</div><small>${esc(n)}</small></div>`;
+  const bar = v => `<div class="bar"><i style="width:${Math.max(0, Math.min(100, v * 100))}%"></i></div>`;
+
+  function toast(msg) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    toastsEl.appendChild(el);
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  function setTheme(t) {
+    theme = t;
+    document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+    try { localStorage.setItem('intentflow.theme', t); } catch (e) {}
+  }
+  try { const t = localStorage.getItem('intentflow.theme'); if (['dark', 'light', 'auto'].includes(t)) setTheme(t); } catch (e) {}
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (theme === 'auto') setTheme('auto'); });
+
+  function themeButtons() {
+    return `<div class="theme" aria-label="Tema">${[['light', 'Gündüz'], ['dark', 'Gece'], ['auto', 'Sistem']].map(([k, n]) => `<button class="secondary" aria-pressed="${theme === k}" data-act="theme:${k}">${n}</button>`).join('')}</div>`;
+  }
+
+  function modelName(c = cfg) { return c.model === 'custom' ? c.customName : profiles.find(p => p.id === c.model).name; }
+  function infer(q) {
+    q = q.toLocaleLowerCase('tr');
+    for (const [re, k] of [[/örnek|çöz|alıştırma/, 'practice'], [/karşılaştır|fark/, 'compare'], [/özet/, 'summarize'], [/detay|ayrıntı/, 'expand'], [/doğrula|kontrol/, 'verify'], [/sonraki|devam/, 'next_step'], [/alternatif|başka/, 'alternative'], [/çevir|dönüştür/, 'transform']]) if (re.test(q)) return k;
+    return 'clarify';
+  }
+  function label(k) {
+    return {
+      practice: `${topic} için örnek çöz`, compare: `${topic} ile alternatifini karşılaştır`,
+      summarize: `${topic} konusunu özetle`, expand: `${topic} konusunu ayrıntılı açıkla`,
+      verify: `${topic} hakkındaki bilgileri doğrula`, next_step: `${topic} için sonraki adımları göster`,
+      alternative: `${topic} için alternatif yaklaşım sun`, transform: `${topic} açıklamasını tabloya dönüştür`,
+      clarify: `${topic} konusunun mantığını açıkla`
+    }[k];
+  }
+  function candidates() {
+    if (!history.length) return [];
+    const intent = infer(query);
+    const style = cfg.style === 'Akademik' ? ['verify', 'compare', 'expand'] : cfg.style === 'Uygulamalı' ? ['practice', 'next_step', 'transform'] : ['practice', 'compare', 'summarize'];
+    return [...new Set([trans[intent], ...style, ...Object.keys(groups)])].filter(k => k !== intent).slice(0, 3).map(k => ({ key: k, id: turn + '-' + k, label: label(k), intent: groups[k] }));
+  }
+  function stats(k) {
+    const a = events.filter(e => e.epoch === epoch && e.key === k);
+    const count = t => a.filter(e => e.type === t).length;
+    return { impressions: count('impression'), clicks: count('click'), likes: count('like'), dislikes: count('dislike') };
+  }
+  function weights(c = cfg) {
+    const a = [c.relevance, c.affinity, c.learned, c.novelty], s = a.reduce((x, y) => x + y, 0);
+    return a.map(x => x / Math.max(s, 1));
+  }
+  function cards() {
+    const w = weights(cfg), preferred = trans[infer(query)];
+    return candidates().map(c => {
+      const s = stats(c.key), n = s.impressions + s.likes + s.dislikes;
+      const l = consent && n >= cfg.minObservations ? (s.clicks + s.likes + cfg.smoothing / 2) / (n + cfg.smoothing) : .5;
+      const parts = [c.key === preferred ? .86 : .72, c.key === preferred ? .85 : .25, Math.min(1, l), .82];
+      return { ...c, parts, score: parts.reduce((a, v, i) => a + v * w[i], 0), s };
+    }).sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+  }
+  function record(c, type) {
+    if (consent && !events.some(e => e.epoch === epoch && e.id === c.id && e.type === type)) events.push({ id: c.id, key: c.key, type, epoch, time: new Date().toLocaleTimeString('tr-TR') });
+  }
+  function offer() { candidates().forEach(c => record(c, 'impression')); }
+  function makePrompt(c) {
+    return `GÖREV\n${c.label}\n\nBAĞLAM\n${history.slice(-2 * cfg.history).map(r => r.role + ': ' + r.text).join('\n').slice(0, 1800)}\n\nNİYET\n${c.intent}\n\nÇIKTI\n${cfg.format}\n\nKISITLAR\nDil: ${cfg.language}. Önceki kısıtları koru. Dış kaynak ve araç kullanma. Bilinmeyenleri uydurma.\n\nMODEL PROFİLİ\n${modelName()} · Prompt bütçesi ${cfg.prompt} token (gerçek tokenizer gerekli).`;
+  }
+  function parsePrompt(text) {
+    const heads = new Set(['GÖREV', 'BAĞLAM', 'NİYET', 'ÇIKTI', 'KISITLAR', 'MODEL PROFİLİ']);
+    const out = []; let cur = null, buf = [];
+    for (const line of text.split('\n')) {
+      if (heads.has(line.trim())) { if (cur) out.push([cur, buf.join('\n').trim()]); cur = line.trim(); buf = []; }
+      else buf.push(line);
+    }
+    if (cur) out.push([cur, buf.join('\n').trim()]);
+    return out.length ? out : [['PROMPT', text]];
+  }
+  function selectCard(id) {
+    const c = cards().find(x => x.id === id); if (!c) return;
+    record(c, 'click');
+    chosen = { ...c, prompt: makePrompt(c), model: modelName() };
+    query = c.label;
+    history.push({ role: 'user', text: c.label }, { role: 'assistant', text: '[Prototip] Prompt genişletildi. Gerçek LLM bağlı olmadığı için inference çalıştırılmadı.' });
+    turn++; offer(); page = 0; toast('Öneri çalıştırıldı: ' + c.intent); render();
+  }
+  function previewCard(id) {
+    const c = cards().find(x => x.id === id); if (!c) return;
+    chosen = { ...c, prompt: makePrompt(c), model: modelName() };
+    inspectorOpen = true; inspTab = 2; render();
+  }
+
+  function isDirty() { return JSON.stringify(cfg) !== JSON.stringify(draft); }
+  function dirtyCls(k) { return cfg[k] !== draft[k] ? 'dirty' : ''; }
+  function dirtyDot(k) { return cfg[k] !== draft[k] ? '<span class="dot" title="Değiştirildi"></span>' : ''; }
+  function field(k, l, min, max, step = 1, help = '') {
+    return `<div class="field ${dirtyCls(k)}"><div class="spread"><label for="f-${k}">${dirtyDot(k)}${esc(l)}</label><b class="accent num" id="v-${k}">${esc(draft[k])}</b></div><input id="f-${k}" data-field="${k}" type="range" min="${min}" max="${max}" step="${step}" value="${draft[k]}"><small>${esc(help)}</small></div>`;
+  }
+  function input(k, l, type = 'text') {
+    return `<div class="field ${dirtyCls(k)}"><label for="f-${k}">${dirtyDot(k)}${esc(l)}</label><input id="f-${k}" data-field="${k}" type="${type}" value="${esc(draft[k])}"></div>`;
+  }
+  function select(k, l, options) {
+    return `<div class="field ${dirtyCls(k)}"><label for="f-${k}">${dirtyDot(k)}${esc(l)}</label><select id="f-${k}" data-field="${k}">${options.map(x => `<option ${draft[k] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`;
+  }
+  function check(k, l, help = '') {
+    return `<div class="field ${dirtyCls(k)}"><label><input type="checkbox" data-field="${k}" ${draft[k] ? 'checked' : ''}> ${dirtyDot(k)}${esc(l)}</label><small>${esc(help)}</small></div>`;
+  }
+  function prefCheck(k, l) {
+    return `<div class="field"><label><input type="checkbox" data-pref="${k}" ${prefs[k] ? 'checked' : ''}> ${esc(l)}</label></div>`;
+  }
+
+  function validate() {
+    if (!/^models\/[A-Za-z0-9_./ -]+\.gguf$/i.test(draft.path) || draft.path.includes('..')) return 'Model yolu models/ içinde bir GGUF olmalı.';
+    if (draft.checksum && !/^[a-f0-9]{64}$/i.test(draft.checksum)) return 'SHA-256 64 hex karakter olmalı.';
+    if (draft.model === 'custom' && !draft.customName.trim()) return 'Model adı gerekli.';
+    if (draft.context + draft.response > draft.nCtx) return 'Girdi + çıktı bütçesi context kapasitesini aşıyor.';
+    if (draft.prompt > draft.context || draft.suggestion > draft.response) return 'Prompt veya öneri bütçesi uyumsuz.';
+    if (draft.relevance + draft.affinity + draft.learned + draft.novelty <= 0) return 'En az bir ranking ağırlığı pozitif olmalı.';
+    if (!Number.isInteger(draft.seed) || draft.seed < 0 || draft.seed > 2147483647) return 'Seed geçersiz.';
+    return '';
+  }
+  function save() {
+    const e = validate(); if (e) { toast(e); return; }
+    if (draft.backend === 'CPU') draft.gpuLayers = 0;
+    cfg = clone(draft);
+    toast('Ayarlar demo oturumuna uygulandı.');
+    offer(); render();
+  }
+  function download(name, data) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function renderNav() {
+    const mk = i => `<button class="nav ${page === i ? 'active' : ''}" data-page="${i}" ${page === i ? 'aria-current="page"' : ''}>${ICONS[i]}<span>${navNames[i]}</span></button>`;
+    document.querySelector('#nav-workspace').innerHTML = [0, 1, 2, 3, 4].map(mk).join('');
+    document.querySelector('#nav-system').innerHTML = [5, 6, 7].map(mk).join('');
+  }
+  function renderBudgetBar() {
+    const total = Math.max(draft.nCtx, 1);
+    const over = draft.context + draft.response > total;
+    const p1 = Math.min(100, (draft.context / total) * 100);
+    const p2 = Math.min(100 - p1, (draft.response / total) * 100);
+    return `<div id="live-budget"><div class="spread"><small>Bağlam (${draft.context}) + Yanıt (${draft.response}) / ${total}</small><b class="num">${over ? 'Limit aşıldı!' : (draft.context + draft.response) + ' / ' + total}</b></div><div class="stack ${over ? 'over' : ''}"><i style="width:${p1}%;background:var(--accent)"></i><i style="width:${p2}%;background:var(--muted);opacity:.65"></i></div></div>`;
+  }
+  function renderWeightBar() {
+    const w = weights(draft);
+    const colors = ['var(--accent)', '#60a5fa', '#a78bfa', '#f59e0b'];
+    const labels = ['Bağlam', 'Niyet', 'Öğrenme', 'Yenilik'];
+    return `<div id="live-weights"><div class="stack">${w.map((v, i) => `<i style="width:${(v * 100).toFixed(1)}%;background:${colors[i]}"></i>`).join('')}</div><div class="spread">${w.map((v, i) => `<small class="num">${labels[i]}: <b>${(v * 100).toFixed(1)}%</b></small>`).join('')}</div></div>`;
+  }
+  function renderInspector() {
+    const intent = infer(query), conf = intent === 'clarify' ? .55 : .75, used = history.slice(-2 * cfg.history);
+    const list = cards();
+    const pText = chosen ? chosen.prompt : (list[0] ? makePrompt(list[0]) : '');
+    let body = '';
+    if (inspTab === 0) {
+      body = `<div class="line spread"><small>Tahmini niyet</small><b>${groups[intent]}</b></div>` +
+             `<div class="line spread"><small>Sonraki niyet</small><b>${groups[trans[intent]]}</b></div>` +
+             `<div class="line"><small>Güven: <b class="num">${conf.toFixed(2)}</b></small>${bar(conf)}</div>` +
+             `<pre>${esc(used.map(r => r.role + ': ' + r.text).join('\n') || 'Henüz mesaj yok.')}</pre>`;
+    } else if (inspTab === 1) {
+      body = list.length ? list.map((c, i) => `<div class="line"><div class="spread"><small>#${i + 1} · ${c.intent}</small><b class="accent num">${c.score.toFixed(3)}</b></div><div>${esc(c.label)}</div>${bar(c.score)}</div>`).join('') : '<small>Henüz öneri yok.</small>';
+    } else {
+      body = pText ? parsePrompt(pText).slice(0, 4).map(([t, b]) => `<div class="psec"><div class="psec-t">${esc(t)}</div><div class="psec-b">${esc(b)}</div></div>`).join('') + `<div class="row">${btn('Prompt laboratuvarı', 'page:3')}</div>` : '<small>Henüz prompt yok.</small>';
+    }
+    return `<div class="panel inspector"><div class="spread"><h3>Canlı Inspector</h3>${btn('✕', 'toggle-insp', 'ghost')}</div><div class="tabs" style="margin-bottom:10px">${['Bağlam', 'Skor', 'Prompt'].map((n, i) => `<button class="tab ${inspTab === i ? 'active' : ''}" data-act="insp:${i}">${n}</button>`).join('')}</div>${body}</div>`;
+  }
+
+  function render() {
+    renderNav();
+    side.innerHTML = `<div class="panel"><small>SEÇİLİ PROFİL</small><h3>${esc(modelName())}</h3><small>${esc(cfg.backend)} · GGUF · Prototip</small><p>${btn('Model değiştir', 'page:6')}</p></div><button class="ghost" data-act="palette"><span>⌘ Hızlı geçiş</span><span class="kbd">Ctrl+K</span></button><small>Python · FastAPI · SQLite · Streamlit</small>`;
+    let h = `<header class="top"><div><small>P0${page + 1} · ${codes[page]}</small><h1>${titles[page]}</h1></div><div class="row">${themeButtons()}<div class="popover-wrap"><button class="pill warn" data-act="toggle-proto">Prototip Modu</button>${protoOpen ? `<div class="popover"><small>Yerel HTML tasarım prototipi v2 · Gerçek LLM ve backend bağlı değil; demo skorları ölçüm değildir.</small></div>` : ''}</div></div></header>`;
+
+    if (page === 0) {
+      const list = cards();
+      h += `<div class="spread"><div class="row"><span class="pill">${esc(modelName())} · ${cfg.backend}</span>${btn(inspectorOpen ? 'Inspector gizle' : 'Canlı Inspector', 'toggle-insp')}</div>${btn('+ Yeni konuşma', 'new')}</div>`;
+      h += `<div class="chat-layout ${inspectorOpen ? 'with-inspector' : ''}"><div class="chat-stage"><div class="history">`;
+      if (!history.length) {
+        h += `<p class="muted">Yeni bir sorguyla başlayın veya hızlı bir örnek seçin:</p><div class="starter-grid">${['Binary Search nedir?', 'SQL indeksleri nasıl çalışır?', 'REST ve GraphQL farkı nedir?'].map(s => `<button class="starter" data-act="starter:${esc(s)}">${esc(s)}</button>`).join('')}</div>`;
+      } else {
+        h += history.map(r => r.role === 'user' ? `<div class="user">${esc(r.text)}</div>` : `<div class="answer"><b>INTENTFLOW · ÖRNEK</b><br>${esc(r.text)}</div>`).join('');
+      }
+      h += `</div>`;
+      if (history.length) {
+        h += `<div class="spread"><h3>Sonraki adımlar</h3><small>Alt+1/2/3 ile hızlı seç</small></div><div class="tiles">${list.map((c, idx) => `<div class="suggestion"><div class="spread"><span class="badge i-${c.key}">${c.intent}</span><span class="kbd">Alt+${idx + 1}</span></div><button class="s-title" data-act="choose:${c.id}">${esc(c.label)}</button><div class="spread"><b class="accent num">${prefs.showScores ? c.score.toFixed(2) : 'Seç'} ↗</b><div class="row"><button class="ghost" data-act="preview:${c.id}" title="Promptu önizle">⌘</button>${consent ? `<button class="ghost" data-act="like:${c.id}" title="Uygun">👍</button><button class="ghost" data-act="dislike:${c.id}" title="Uygun değil">👎</button>` : ''}</div></div></div>`).join('')}</div>`;
+      }
+      if (chosen && prefs.showPrompt) h += `<div class="panel spread"><div><h3>Son genişletilen prompt</h3><small>${esc(chosen.label)}</small></div>${btn('İncele', 'page:3')}</div>`;
+      h += `<div class="composer"><textarea id="query" rows="1" aria-label="Sorgu" placeholder="Bir konu veya soru yaz... (Shift+Enter yeni satır)"></textarea><button class="primary" data-act="send">Gönder</button></div></div>`;
+      if (inspectorOpen) h += renderInspector();
+      h += `</div>`;
+    }
+    if (page === 1) {
+      const intent = infer(query), confidence = intent === 'clarify' ? .55 : .75, final = confidence >= cfg.threshold ? intent : 'clarify', used = history.slice(-2 * cfg.history);
+      h += `<div class="tiles">${tile('Bağlam bütçesi', cfg.context, 'Yapılandırma')}${tile('Tahmini niyet', groups[final], 'Demo kuralı')}${tile('Sonraki niyet', groups[trans[final]], 'Heuristic')}</div><div class="panel"><h3>Context Snapshot</h3><small>${used.length} kaynak mesaj · ${cfg.history} tur sınırı</small><pre>${esc(used.map(r => r.role + ': ' + r.text).join('\n'))}</pre></div><div class="panel"><h3>Niyet eşiği</h3><div class="spread"><small>Temsili skor</small><b class="num">${confidence.toFixed(2)}</b></div>${bar(confidence)}<p>Eşik: ${cfg.threshold.toFixed(2)} · ${confidence < cfg.threshold ? 'Fallback niyet' : 'Eşik karşılandı'}</p>${btn('Bağlam ayarları', 'settings:1')}</div>`;
+    }
+    if (page === 2) {
+      h += `<div class="tiles">${tile('Aday', cards().length, 'Başarılı turda sabit üç')}${tile('Ranking', 'v1', 'Demo hesabı')}${tile('Öğrenme', consent ? 'Açık' : 'Kapalı')}</div><div class="panel"><div class="spread"><h3>Aktif ağırlıklar</h3>${btn('Özelleştir', 'settings:3')}</div>${['Bağlam', 'Niyet', 'Öğrenme', 'Yenilik'].map((x, i) => `<div class="spread"><small>${x}</small><b class="num">${(weights()[i] * 100).toFixed(1)}%</b></div>${bar(weights()[i])}`).join('')}</div>`;
+      cards().forEach((c, i) => { h += `<div class="panel"><div class="spread"><h3>#${i + 1} · ${esc(c.label)}</h3><b class="accent num">${c.score.toFixed(3)}</b></div><span class="badge i-${c.key}">${c.intent}</span>${['Bağlam uygunluğu', 'Niyet uygunluğu', 'Öğrenilmiş tercih', 'Yenilik'].map((s, j) => `<div class="spread"><small>${s}</small><small class="num">${c.parts[j].toFixed(2)}</small></div>${bar(c.parts[j])}`).join('')}<div class="spread">${btn('Öneriyi çalıştır', 'choose:' + c.id, 'primary')}${btn('Uygun', 'like:' + c.id, 'secondary', !consent)}${btn('Uygun değil', 'dislike:' + c.id, 'secondary', !consent)}</div></div>`; });
+    }
+    if (page === 3) {
+      h += chosen ? `<div class="panel"><small>KISA SORGU</small><h3>${esc(chosen.label)}</h3><span class="badge i-${chosen.key}">${chosen.intent}</span></div><div class="accent" style="text-align:center">↓ Dynamic Prompt Expansion ↓</div><div class="panel"><div class="spread"><h3>Genişletilmiş prompt · expand.v1</h3><div class="row"><button class="tab ${!promptRaw ? 'active' : ''}" data-act="pview:0">Yapılandırılmış</button><button class="tab ${promptRaw ? 'active' : ''}" data-act="pview:1">Ham</button>${btn('Kopyala', 'copy-prompt')}</div></div>${promptRaw ? `<pre>${esc(chosen.prompt)}</pre>` : parsePrompt(chosen.prompt).map(([t, b]) => `<div class="psec"><div class="psec-t">${esc(t)}</div><div class="psec-b">${esc(b)}</div></div>`).join('')}<div class="spread"><small class="num">${chosen.prompt.length} karakter · ${esc(chosen.model)}</small>${btn('Sohbete dön', 'page:0')}</div></div>` : `<div class="panel">Henüz bir öneri seçilmedi. ${btn('Sohbete git', 'page:0')}</div>`;
+      h += `<div class="tiles">${tile('Token sınırı', cfg.prompt, 'Gerçek sayım yok')}${tile('Dil', cfg.language)}${tile('Şablon', 'expand.v1')}</div>${btn('Prompt ayarları', 'settings:2')}`;
+    }
+    if (page === 4) {
+      const current = events.filter(e => e.epoch === epoch);
+      h += `<div class="panel spread"><div><h3>Davranışsal öğrenme</h3><small>Oturum içi demo; tercih yeni konuşmada korunur.</small></div>${btn(consent ? 'Öğrenmeyi kapat' : 'Öğrenmeyi etkinleştir', 'consent', consent ? 'secondary' : 'primary')}</div><div class="tiles">${tile('Gösterim', current.filter(e => e.type === 'impression').length)}${tile('Tıklama', current.filter(e => e.type === 'click').length)}${tile('Dönem', epoch)}</div><div class="panel"><h3>Niyet tercihleri</h3>${Object.keys(groups).map(k => { const s = stats(k); return `<div class="line spread"><span>${groups[k]}</span><small class="num">${s.impressions} gösterim · ${s.clicks + s.likes} olumlu · ${s.dislikes} olumsuz</small></div>`; }).join('')}</div><div class="panel"><h3>Olay geçmişi</h3>${current.length ? `<table><thead><tr><th>Zaman</th><th>Niyet</th><th>Olay</th></tr></thead><tbody>${current.slice(-15).reverse().map(e => `<tr><td>${esc(e.time)}</td><td>${groups[e.key]}</td><td>${esc(e.type)}</td></tr>`).join('')}</tbody></table>` : '<small>Henüz olay yok.</small>'}</div><div class="spread">${btn('Dönemi sıfırla', 'reset')}${btn('Olayları JSON indir', 'export-events')}${btn('Öğrenme ayarları', 'settings:4')}</div>`;
+    }
+    if (page === 5) {
+      h += `<div class="tiles">${tile('Backend', cfg.backend, 'Seçili profil')}${tile('Context', cfg.nCtx, 'Kapasite')}${tile('GPU katmanı', cfg.gpuLayers === -1 ? 'Tümü' : cfg.gpuLayers, 'Yapılandırma')}</div><div class="panel"><h3>Servis durumu</h3>${['Yerel LLM', 'FastAPI', 'SQLite', 'Streamlit', 'Native ağ izolasyonu'].map(n => `<div class="line spread"><span>${n}</span><span class="pill">Doğrulanmadı</span></div>`).join('')}</div><div class="tiles">${['P95 gecikme', 'Peak VRAM', 'Token/sn', 'Peak RAM', 'Hit@3', 'MRR'].map(n => tile(n, '—', 'Ölçülmedi')).join('')}</div><div class="panel"><h3>Kaynak bütçesi</h3>${renderBudgetBar()}<small>Yapılandırma sınırı, ölçüm değil.</small></div>`;
+    }
+    if (page === 6) {
+      h += `<div class="panel"><small>AKTİF MODEL PROFİLİ</small><h2>${esc(modelName())}</h2><small>${esc(cfg.path)}</small></div><div class="two">${profiles.map(p => `<div class="panel ${draft.model === p.id ? 'activeModel' : ''}"><span class="pill">${p.size} · GGUF</span><h3 style="margin-top:10px">${esc(p.name)}</h3><small>${esc(p.note)}</small><p>${btn(draft.model === p.id ? 'Seçili profil' : 'Profili seç', 'model:' + p.id, draft.model === p.id ? 'primary' : 'secondary')}</p></div>`).join('')}</div><div class="panel"><h3>Model yapılandırması</h3>${draft.model === 'custom' ? input('customName', 'Özel model adı') : ''}${input('path', 'Yerel GGUF dosya yolu')}${input('checksum', 'Beklenen SHA-256 (isteğe bağlı)')}${select('backend', 'Inference backend', ['CPU', 'CUDA'])}${field('gpuLayers', 'GPU katmanları', -1, 64, 1, '-1: tüm katmanlar')}${field('threads', 'CPU iş parçacığı', 1, 24)}</div>`;
+    }
+    if (page === 7) {
+      const names = ['Inference', 'Bağlam', 'Öneri ve prompt', 'Ranking', 'Öğrenme', 'Görünüm'];
+      h += `<div class="tabs">${names.map((n, i) => `<button class="tab ${tab === i ? 'active' : ''}" data-act="tab:${i}">${n}</button>`).join('')}</div><div class="panel">`;
+      if (tab === 0) h += `<h3>Üretim parametreleri</h3>${field('temperature', 'Temperature', 0, 2, .05)}${field('topP', 'Top-P', .05, 1, .05)}${input('seed', 'Seed', 'number')}${select('backend', 'Çalışma modu', ['CPU', 'CUDA'])}${field('threads', 'CPU threads', 1, 24)}${field('gpuLayers', 'GPU layers', -1, 64)}`;
+      if (tab === 1) h += `<h3>Context Intelligence</h3>${renderBudgetBar()}${field('nCtx', 'Runtime context', 1024, 16384, 512)}${field('context', 'Maksimum girdi bağlamı', 256, 8192, 256)}${field('response', 'Maksimum yanıt tokenı', 128, 2048, 128)}${field('history', 'Demo geçmiş tur sayısı', 1, 10)}${field('threshold', 'Niyet güven eşiği', 0, 1, .05)}`;
+      if (tab === 2) h += `<h3>Next Query Generation & Prompt Expansion</h3><p>Takip önerisi sayısı: 3 (sabit)</p>${select('style', 'Öneri stratejisi', ['Dengeli', 'Akademik', 'Uygulamalı'])}${field('suggestion', 'Öneri çıktı bütçesi', 64, 512, 64)}${field('prompt', 'Prompt bütçesi', 128, 2048, 128)}${field('retries', 'Retry', 0, 2)}${check('fallback', 'Bağlamsal fallback')}${select('language', 'Yanıt dili', ['Türkçe', 'English', 'Kullanıcının dili'])}${select('format', 'Çıktı biçimi', ['Yapılandırılmış açıklama', 'Adım adım çözüm', 'Karşılaştırmalı tablo', 'Kısa özet', 'Ayrıntılı teknik açıklama'])}`;
+      if (tab === 3) h += `<h3>Adaptive Ranking</h3>${renderWeightBar()}${field('relevance', 'Bağlam uygunluğu', 0, 100)}${field('affinity', 'Niyet uygunluğu', 0, 100)}${field('learned', 'Geçmiş davranış', 0, 100)}${field('novelty', 'Yenilik', 0, 100)}`;
+      if (tab === 4) h += `<h3>Behavioral Learning</h3>${field('minObservations', 'Minimum gözlem', 1, 20)}${field('smoothing', 'Öncül gücü', 1, 20)}${btn(consent ? 'Öğrenmeyi kapat' : 'Öğrenmeyi aç', 'consent')}`;
+      if (tab === 5) h += `<h3>Görünüm ve tema</h3>${themeButtons()}${prefCheck('showScores', 'Sohbette öneri skorlarını göster')}${prefCheck('showPrompt', 'Son genişletilmiş prompt panelini göster')}<small>Görünüm tercihleri anında uygulanır ve tarayıcıda saklanır.</small>`;
+      h += `</div><div class="spread">${btn('Varsayılana dön', 'defaults')}${btn('Aktif ayarları JSON indir', 'export-config')}</div><div class="panel"><h3>Aktif yapılandırma</h3><pre>${esc(JSON.stringify({ ...cfg, NUM_SUGGESTIONS: 3, TELEMETRY_ENABLED: false }, null, 2))}</pre></div>`;
+    }
+
+    if ((page === 6 || page === 7) && isDirty()) {
+      h += `<div class="dirty-bar"><span>Kaydedilmemiş değişiklikler var.</span><div class="row">${btn('Vazgeç', 'discard')}${btn('Uygula', 'save', 'primary')}</div></div>`;
+    }
+
+    main.innerHTML = h + '<footer class="footer">IntentFlow · ACPQE-2B · Yerel HTML tasarım prototipi v2 · Ağ bağlantısı gerektirmez.</footer>';
+    const scroll = main.querySelector('.history'); if (scroll) scroll.scrollTop = scroll.scrollHeight;
+    renderPalette();
+  }
+
+  function renderPalette() {
+    if (!paletteOpen) { modalRoot.innerHTML = ''; return; }
+    modalRoot.innerHTML = `<div class="modal-backdrop" data-act="close-palette"><div class="modal"><input id="cmdFilter" placeholder="Sayfa veya aksiyon ara... (Esc kapat)" autofocus><div id="cmdList">${navNames.map((n, i) => `<button class="cmd-item" data-act="go:${i}"><span>${esc(n)}</span><span class="kbd">P0${i + 1}</span></button>`).join('')}<button class="cmd-item" data-act="new"><span>+ Yeni konuşma</span><span class="kbd">Aksiyon</span></button><button class="cmd-item" data-act="cycle-theme"><span>Tema değiştir (${theme})</span><span class="kbd">Görünüm</span></button><button class="cmd-item" data-act="export-config"><span>Aktif ayarları JSON indir</span><span class="kbd">JSON</span></button></div></div></div>`;
+    const inp = document.querySelector('#cmdFilter');
+    if (inp) inp.focus();
+  }
+
+  function sendQuery(raw) {
+    const q = raw.trim().slice(0, 3000); if (!q) return;
+    query = q;
+    topic = query.replace(/[?!.]+$/, '').split(/\s+/).slice(0, 7).join(' ').slice(0, 90);
+    history.push({ role: 'user', text: query }, { role: 'assistant', text: '[Prototip] Sorgu alındı. Gerçek LLM yanıtı yerine bağlama göre demo takip seçenekleri hazırlanıyor.' });
+    chosen = null; turn++; offer(); render();
+  }
+
+  document.addEventListener('input', e => {
+    if (e.target.id === 'query') {
+      e.target.style.height = 'auto';
+      e.target.style.height = Math.min(e.target.scrollHeight, 160) + 'px';
+      return;
+    }
+    if (e.target.id === 'cmdFilter') {
+      const q = e.target.value.toLocaleLowerCase('tr');
+      document.querySelectorAll('#cmdList .cmd-item').forEach(el => {
+        el.style.display = el.textContent.toLocaleLowerCase('tr').includes(q) ? 'flex' : 'none';
+      });
+      return;
+    }
+    if (e.target.dataset.pref) {
+      prefs[e.target.dataset.pref] = e.target.checked;
+      try { localStorage.setItem('intentflow.prefs', JSON.stringify(prefs)); } catch (err) {}
+      toast('Görünüm tercihi anında uygulandı.');
+      return;
+    }
+    const k = e.target.dataset.field; if (!k) return;
+    draft[k] = e.target.type === 'checkbox' ? e.target.checked : ['range', 'number'].includes(e.target.type) ? Number(e.target.value) : e.target.value;
+    const out = document.querySelector('#v-' + k); if (out) out.textContent = draft[k];
+    const fld = e.target.closest('.field'); if (fld) fld.classList.toggle('dirty', cfg[k] !== draft[k]);
+    const lb = document.querySelector('#live-budget'); if (lb) lb.outerHTML = renderBudgetBar();
+    const lw = document.querySelector('#live-weights'); if (lw) lw.outerHTML = renderWeightBar();
+    if (!document.querySelector('.dirty-bar') && (page === 6 || page === 7) && isDirty()) render();
+  });
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button,[data-act]');
+    if (!b) return;
+    if (b.dataset.page !== undefined) { page = +b.dataset.page; document.body.classList.remove('drawer-open'); render(); return; }
+    const a = b.dataset.act; if (!a) return;
+    if (a.startsWith('theme:')) { setTheme(a.split(':')[1]); toast('Tema güncellendi.'); render(); return; }
+    if (a === 'cycle-theme') { setTheme(theme === 'dark' ? 'light' : theme === 'light' ? 'auto' : 'dark'); paletteOpen = false; render(); return; }
+    if (a.startsWith('page:')) { page = +a.split(':')[1]; }
+    else if (a.startsWith('go:')) { page = +a.split(':')[1]; paletteOpen = false; }
+    else if (a.startsWith('settings:')) { page = 7; tab = +a.split(':')[1]; }
+    else if (a.startsWith('tab:')) tab = +a.split(':')[1];
+    else if (a.startsWith('insp:')) inspTab = +a.split(':')[1];
+    else if (a.startsWith('pview:')) promptRaw = a.split(':')[1] === '1';
+    else if (a === 'toggle-insp') inspectorOpen = !inspectorOpen;
+    else if (a === 'toggle-proto') protoOpen = !protoOpen;
+    else if (a === 'palette') paletteOpen = true;
+    else if (a === 'close-palette') { if (e.target.dataset.act === 'close-palette') paletteOpen = false; else return; }
+    else if (a === 'copy-prompt' && chosen) { navigator.clipboard?.writeText(chosen.prompt).catch(() => {}); toast('Prompt panoya kopyalandı.'); return; }
+    else if (a.startsWith('model:')) { const p = profiles.find(x => x.id === a.split(':')[1]); draft.model = p.id; draft.path = p.path; draft.checksum = ''; toast('Profil taslağa seçildi.'); }
+    else if (a.startsWith('starter:')) { sendQuery(a.slice(8)); return; }
+    else if (a.startsWith('choose:')) { selectCard(a.slice(7)); return; }
+    else if (a.startsWith('preview:')) { previewCard(a.slice(8)); return; }
+    else if (a.startsWith('like:') || a.startsWith('dislike:')) {
+      const [type, id] = a.split(':'), c = cards().find(x => x.id === id);
+      if (c && consent) {
+        if (events.some(ev => ev.id === id && ev.epoch === epoch && ['like', 'dislike'].includes(ev.type))) toast('Bu aday için geri bildirim zaten var.');
+        else { record(c, type); toast('Geri bildirim kaydedildi.'); }
+      }
+    }
+    else if (a === 'consent') { consent = !consent; epoch++; if (consent) offer(); toast(consent ? 'Öğrenme açıldı.' : 'Öğrenme kapatıldı.'); }
+    else if (a === 'reset') { epoch++; if (consent) offer(); toast('Öğrenme dönemi sıfırlandı.'); }
+    else if (a === 'defaults') { draft = clone(defaults); toast('Varsayılanlar taslağa yüklendi.'); }
+    else if (a === 'discard') { draft = clone(cfg); toast('Değişikliklerden vazgeçildi.'); }
+    else if (a === 'save') { save(); return; }
+    else if (a === 'export-config') { download('intentflow-config-demo.json', { kind: 'prototype_configuration_not_runtime_config', ...cfg, NUM_SUGGESTIONS: 3, TELEMETRY_ENABLED: false }); paletteOpen = false; return; }
+    else if (a === 'export-events') { download('intentflow-events-demo.json', { kind: 'prototype_events', events }); return; }
+    else if (a === 'new') { history = []; chosen = null; topic = 'Yeni konu'; query = ''; epoch++; turn++; paletteOpen = false; toast('Yeni konuşma açıldı (öğrenme tercihi korundu).'); }
+    else if (a === 'send') { const el = document.querySelector('#query'); if (el) sendQuery(el.value); return; }
+    render();
+  });
+
+  document.querySelector('#drawerBtn').addEventListener('click', () => document.body.classList.toggle('drawer-open'));
+  document.querySelector('#drawerBackdrop').addEventListener('click', () => document.body.classList.remove('drawer-open'));
+  document.querySelector('#mobilePaletteBtn').addEventListener('click', () => { paletteOpen = true; render(); });
+
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); paletteOpen = !paletteOpen; render(); return; }
+    if (e.key === 'Escape' && paletteOpen) { paletteOpen = false; render(); return; }
+    if (e.altKey && page === 0 && ['1', '2', '3'].includes(e.key)) {
+      const c = cards()[Number(e.key) - 1];
+      if (c) { e.preventDefault(); selectCard(c.id); }
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'query') {
+      e.preventDefault();
+      document.querySelector('[data-act="send"]')?.click();
+    }
+  });
+
+  setTheme(theme);
+  render();
+})();
+</script>
+</body>
+</html>

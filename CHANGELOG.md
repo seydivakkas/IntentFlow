@@ -2,6 +2,7 @@
 
 ## Unreleased — F09 Studio Streamlit UI
 - `docs/design/IntentFlow_Studio.html` tasarım prototipine dayalı 8 sayfalı yerel Streamlit Studio arayüzü (Gece/Gündüz/Sistem tema, sol menü, `/v1` API bağlantılı görünüm sayfaları, XSS/Markdown kaçışı ve birim testleri).
+- v2 UX iyileştirmeleri: P01 Canlı Inspector çekmecesi (Bağlam/Skor/Prompt), başlangıç soru çipleri, niyet renk rozetleri, kompakt `Yerel Mod` popover'ı + toast bildirimleri, P04 Yapılandırılmış/Ham prompt görünümü, P06/P08 yığılmış bütçe çubuğu ve `docs/design/IntentFlow_Studio_v2.html` prototipi.
 - Kapsam gereği alternatif model profilleri, arayüzden ayar/ağırlık düzenleme ve JS demo skorlama çıkarıldı; gerçek Qwen/Windows kabulü bekliyor.
 
 ## Unreleased — F02–F12 integrated development candidate

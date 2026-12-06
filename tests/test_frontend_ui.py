@@ -15,6 +15,7 @@ from frontend.formatting import (
     latest_metrics,
     md_escape,
     mib,
+    parse_prompt_sections,
     safe_html,
     short_hash,
 )
@@ -113,6 +114,20 @@ class FrontendUITests(unittest.TestCase):
         for path in (frontend_dir / "views").glob("*.py"):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("unsafe_allow_html", text, f"Direct unsafe_allow_html in {path}")
+
+    def test_parse_prompt_sections_and_v2_html_offline(self):
+        prompt = "GÖREV\nÖrnek çöz\n\nBAĞLAM\nuser: test\n\nKISITLAR\nDil: Türkçe."
+        sections = parse_prompt_sections(prompt)
+        self.assertEqual(sections[0], ("GÖREV", "Örnek çöz"))
+        self.assertEqual(sections[1], ("BAĞLAM", "user: test"))
+        self.assertEqual(sections[2], ("KISITLAR", "Dil: Türkçe."))
+        self.assertEqual(parse_prompt_sections("Düz metin"), [("PROMPT", "Düz metin")])
+        self.assertEqual(parse_prompt_sections(""), [])
+
+        v2_html = (ROOT / "docs" / "design" / "IntentFlow_Studio_v2.html").read_text(encoding="utf-8")
+        self.assertNotIn("http://", v2_html)
+        self.assertNotIn("https://", v2_html)
+        self.assertNotIn("@import", v2_html.lower())
 
 
 if __name__ == "__main__":

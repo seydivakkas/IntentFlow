@@ -30,7 +30,14 @@ with st.container(border=True):
         btn_label = "Öğrenmeyi kapat" if enabled else "Öğrenmeyi etkinleştir"
         btn_type = "secondary" if enabled else "primary"
         if st.button(btn_label, type=btn_type, disabled=busy, use_container_width=True):
-            submit("POST", f"/v1/conversations/{cid}/learning/reset", {"consent": not enabled})
+            new_state = not enabled
+            st.session_state.last_consent = new_state
+            submit(
+                "POST",
+                f"/v1/conversations/{cid}/learning/reset",
+                {"consent": new_state},
+                toast="Öğrenme etkinleştirildi." if new_state else "Öğrenme kapatıldı.",
+            )
 
 tiles([
     ("Gösterim", sum(1 for e in current_events if e.get("event_type") == "impression"), f"Dönem {epoch}"),
@@ -66,7 +73,12 @@ with st.container(border=True):
 c1, c2, c3 = st.columns(3)
 with c1:
     if st.button("Öğrenmeyi sıfırla", disabled=busy, use_container_width=True):
-        submit("POST", f"/v1/conversations/{cid}/learning/reset", {"consent": enabled})
+        submit(
+            "POST",
+            f"/v1/conversations/{cid}/learning/reset",
+            {"consent": enabled},
+            toast="Öğrenme dönemi sıfırlandı.",
+        )
 with c2:
     st.download_button(
         "Olayları JSON indir",

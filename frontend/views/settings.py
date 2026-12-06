@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 import streamlit as st
-from frontend.common import footer, line, page_header, settings
+from frontend.common import footer, line, page_header, settings, stacked_bar
 from frontend.formatting import backend_mode
 
 page_header("P08 · CONFIGURATION", "Gelişmiş ayarlar")
@@ -34,6 +34,7 @@ with tabs[0]:
 with tabs[1]:
     with st.container(border=True):
         st.subheader("Context Intelligence")
+        stacked_bar(cfg.MAX_CONTEXT_TOKENS, cfg.MAX_RESPONSE_TOKENS, cfg.N_CTX, "Bağlam", "Yanıt")
         line("N_CTX", cfg.N_CTX)
         line("MAX_CONTEXT_TOKENS", cfg.MAX_CONTEXT_TOKENS)
         line("MAX_RESPONSE_TOKENS", cfg.MAX_RESPONSE_TOKENS)
