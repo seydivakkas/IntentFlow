@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "kind": "synthetic_predeclared_scenarios_not_human_gold",
+  "scenarios": [
+    {
+      "query": "İkili arama algoritması nedir? Basit Türkçe anlat.",
+      "target_intent": "practice",
+      "manual_followup": "Sıralı bir dizide ikili aramayı adım adım örnekle göster."
+    },
+    {
+      "query": "Birincil anahtar ve yabancı anahtar farkı nedir?",
+      "target_intent": "practice",
+      "manual_followup": "İki küçük tabloyla birincil ve yabancı anahtar kullanımını örnekle."
+    },
+    {
+      "query": "Kotlin coroutine ne işe yarar?",
+      "target_intent": "expand",
+      "manual_followup": "Coroutine ve suspend fonksiyonunun ilişkisini ayrıntılı açıkla."
+    },
+    {
+      "query": "DFS ve BFS algoritmalarını karşılaştır.",
+      "target_intent": "alternative",
+      "manual_followup": "Hangi durumda başka bir arama yaklaşımı tercih edilebilir, gerekçelendir."
+    },
+    {
+      "query": "Bir toplantı için kısa ve resmi bir davet metni oluştur.",
+      "target_intent": "transform",
+      "manual_followup": "Bu davet metnini daha sıcak ama profesyonel biçimde yeniden yaz."
+    },
+    {
+      "query": "Bu cümleyi İngilizceye çevir: Bugün yeni bir proje başlattım.",
+      "target_intent": "verify",
+      "manual_followup": "Çevirinin anlamı ve dil bilgisi açısından doğruluğunu kontrol et."
+    },
+    {
+      "query": "Karnaugh haritasının mantığını kısa özetle.",
+      "target_intent": "expand",
+      "manual_followup": "Karnaugh haritasında komşuluk ve gruplama kurallarını detaylandır."
+    },
+    {
+      "query": "Bir yazılım projesinin gereksinim analizini nasıl yaparım?",
+      "target_intent": "next_step",
+      "manual_followup": "Gereksinim analizi sonrasında uygulanabilir bir sonraki adımı listele."
+    },
+    {
+      "query": "Çok basit bir SQLite tablo örneği göster.",
+      "target_intent": "verify",
+      "manual_followup": "Tablo tasarımındaki veri tiplerini ve anahtar kısıtlarını kontrol et."
+    },
+    {
+      "query": "Big-O gösterimini örneklerle anlat.",
+      "target_intent": "summarize",
+      "manual_followup": "Big-O konusunun temel kurallarını kısa bir özet halinde ver."
+    },
+    {
+      "query": "Bir ekip çalışmasında görev dağılımı nasıl yapılır?",
+      "target_intent": "alternative",
+      "manual_followup": "Görev dağılımı için başka bir yaklaşımı avantajlarıyla açıkla."
+    },
+    {
+      "query": "Bir paragrafın ana fikri nasıl bulunur?",
+      "target_intent": "practice",
+      "manual_followup": "Kısa bir paragraf ver ve ana fikri adım adım bul."
+    }
+  ]
+}
