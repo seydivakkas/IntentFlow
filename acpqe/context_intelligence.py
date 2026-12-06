@@ -1,5 +1,21 @@
-"""M01: bounded context snapshots, scoped to the current conversation."""
-from .contracts import ContextSnapshot, PipelineError, digest, json_text
+"""M01: deterministic extractive context compression; no additional LLM calls."""
+import re
+from copy import deepcopy
+from .contracts import ContextSnapshot, PipelineError, digest, json_text, words, strict_json
+from . import templates
+from .contracts import INTENTS
+from llm.budget import plan_prompt
+from llm.config import FoundationError
+
+VERSION = "extractive.v2"
+# Heuristic cues, not a complete natural-language constraint classifier.
+CONSTRAINT = re.compile(
+    r"\b(yalnız(?:ca)?|sadece|mutlaka|zorunlu|kesinlikle|hariç|"
+    r"kullanma(?:dan)?|kullanılmasın|yapma|olmasın|istemiyorum|"
+    r"türkçe|ingilizce|eli5|adım adım|en fazla|en az|"
+    r"only|must|never|without|do not|at most|at least)\b", re.I)
+REFERENTIAL = re.compile(r"\b(bu|bunu|bunun|şu|önceki|aynı|devam|it|this|that|previous)\b", re.I)
+UNRESOLVED = re.compile(r"\b(ancak|henüz|eksik|belirsiz|sonraki|todo|pending|however|unresolved)\b", re.I)
 
 
 def clip_tokens(text, tokenize, cap):
@@ -7,7 +23,6 @@ def clip_tokens(text, tokenize, cap):
         return ""
     if len(tokenize(text, False)) <= cap:
         return text
-    # Bounded prefix, Unicode safe; verify actual tokenizer output after slicing.
     lo, hi = 0, len(text)
     while lo < hi:
         mid = (lo + hi + 1) // 2
@@ -21,36 +36,195 @@ def clip_tokens(text, tokenize, cap):
     return value
 
 
+def safe_json(value):
+    # Prevent literal model delimiters in quoted untrusted data.
+    return json_text(value).replace("<", "\\u003c")
+
+
+def units(text):
+    # Keep exact source sentences/lines; avoid inventing summaries.
+    return [s.strip() for s in re.split(r"(?<=[.!?;])\s+|\r?\n+", text) if s.strip()]
+
+
+def fits_prompt(model, settings, system, data, purpose):
+    try:
+        plan_prompt([{"role":"system","content":system},
+                     {"role":"user","content":data}],
+                    model.tokenize, settings, purpose)
+        return True
+    except FoundationError as exc:
+        if str(exc) in ("PROMPT_TOKEN_LIMIT", "EXPANDED_PROMPT_TOKEN_LIMIT",
+                        "INPUT_CHARACTER_LIMIT"):
+            return False
+        raise
+
+
+def analysis_fits(summary, model, settings):
+    # Account for actual system instructions, retry, wrapper JSON, chat template,
+    # special tokens and reserved output; not just the snapshot token count.
+    labels = INTENTS
+    if hasattr(templates, "FOLLOW_UP"):
+        system = templates.fill_labels(templates.FOLLOW_UP[1], labels)
+        retry = templates.FOLLOW_UP_RETRY[1]
+        return fits_prompt(model, settings, system+"\n"+retry, summary, "suggestions")
+    intent = templates.fill_labels(templates.INTENT[1], labels)
+    system = templates.fill_labels(templates.SUGGESTIONS[1], labels)+"\n"+templates.RETRY[1]
+    if not fits_prompt(model, settings, intent, summary, "suggestions"):
+        return False
+    return all(fits_prompt(model, settings, system,
+        safe_json({"context":summary,"likely_next_intent":label}), "suggestions")
+        for label in labels)
+
+
+def relevance(text, target):
+    return len(words(text) & target)
+
+
 def build_context(rows, model, settings, behavior=None):
     if len(rows) < 2 or rows[-2]["role"] != "user" or rows[-1]["role"] != "assistant":
         raise PipelineError("CONTEXT_TURN_REQUIRED")
     cap = min(settings.MAX_CONTEXT_TOKENS // 2, 1200)
+    tokenize = model.tokenize
     query, answer = rows[-2]["content"], rows[-1]["content"]
-    current = clip_tokens(query, model.tokenize, cap // 3)
-    reply = clip_tokens(answer, model.tokenize, cap // 3)
-    older = []
-    for row in reversed(rows[:-2]):
-        entry = {"role": row["role"], "content": clip_tokens(row["content"], model.tokenize, 100),
-                 "id": row["id"]}
-        if len(model.tokenize(json_text(older + [entry]), False)) > cap // 4:
+    query_units = units(query)
+    if not query_units:
+        raise PipelineError("CONTEXT_QUERY_EMPTY")
+    constraints = list(dict.fromkeys(s for s in query_units if CONSTRAINT.search(s)))
+    # Detectable current user constraints are atomic: no half-negation or silent drop.
+    data = {"compression_version":VERSION, "current_query":"",
+            "constraints":constraints, "answer":"", "history":[], "behavior_summary":{}}
+    def fits(candidate):
+        packed = safe_json(candidate)
+        return len(tokenize(packed, False)) <= cap and analysis_fits(packed, model, settings)
+    if not fits(data):
+        raise PipelineError("CONTEXT_CONSTRAINT_BUDGET_EXCEEDED")
+    # Preserve the start of the task before filling optional context.
+    # Reserve up to a third for the goal, but shrink if the full envelope needs it.
+    goal_cap = max(1, cap // 3)
+    first = query_units[0]
+    while goal_cap:
+        goal = clip_tokens(first, tokenize, goal_cap)
+        data["current_query"] = goal
+        if goal and fits(data):
             break
-        older.insert(0, entry)
-    stats = behavior or {}
-    def pack():
-        return json_text({"current_query": current, "answer": reply, "history": older, "behavior_summary": stats})
-    summary = pack()
-    while len(model.tokenize(summary, False)) > cap and older:
-        older.pop(0)
-        summary = pack()
-    if len(model.tokenize(summary, False)) > cap and stats:
-        stats = {}
-        summary = pack()
-    while len(model.tokenize(summary, False)) > cap and reply:
-        reply = reply[:len(reply)//2]
-        summary = pack()
-    if len(model.tokenize(summary, False)) > cap:
-        raise PipelineError("CONTEXT_BUDGET_EXCEEDED")
-    ids = tuple([r["id"] for r in older] + [rows[-2]["id"], rows[-1]["id"]])
-    return ContextSnapshot(ids, current, reply, tuple(older), summary,
-        len(model.tokenize(summary, False)), current != query or reply != answer or len(older) != len(rows)-2,
-        digest(json_text({"ids": ids, "summary": summary})))
+        goal_cap //= 2
+    else:
+        raise PipelineError("CONTEXT_GOAL_BUDGET_EXCEEDED")
+    # Retain full short user request when it fits within the goal share.
+    if len(tokenize(query, False)) <= cap // 2:
+        trial = {**data, "current_query":query}
+        if fits(trial):
+            data = trial
+    if data["current_query"] != query:
+        # Tail and other task-related sentences have priority over assistant text.
+        target = words(first) | words(" ".join(constraints))
+        indices = sorted(range(1,len(query_units)), key=lambda i: (
+            i != len(query_units)-1, -relevance(query_units[i],target), i))
+        selected = {0:data["current_query"]}
+        for i in indices[:64]:
+            if query_units[i] in constraints:
+                continue
+            trial_selected = {**selected,i:query_units[i]}
+            joined = "\n".join(trial_selected[j] for j in sorted(trial_selected))
+            if len(tokenize(joined,False)) > cap // 2:
+                continue
+            trial = {**data,"current_query":joined}
+            if fits(trial):
+                selected, data = trial_selected,trial
+    target = words(data["current_query"]+" "+" ".join(constraints))
+    # History: recent reference resolution first; otherwise topical overlap.
+    old = list(enumerate(rows[:-2]))
+    referential = bool(REFERENTIAL.search(query))
+    old.sort(key=lambda item: (-int(referential and item[0]>=len(rows)-4),
+                               -relevance(item[1]["content"],target),-item[0]))
+    history = {}
+    # Reserve space for a recent referent before the answer excerpts.
+    def add_history(item):
+        nonlocal data
+        i,row = item
+        if not referential and not relevance(row["content"],target):
+            return
+        excerpts = units(row["content"])
+        if not excerpts:
+            return
+        excerpt = max(excerpts,key=lambda s:relevance(s,target))
+        excerpt = clip_tokens(excerpt,tokenize,min(100,cap//6))
+        if not excerpt:
+            return
+        trial_history={**history,i:{"role":row["role"],"id":row["id"],"content":excerpt}}
+        trial={**data,"history":[trial_history[j] for j in sorted(trial_history)]}
+        if fits(trial):
+            history.update({i:trial_history[i]})
+            data=trial
+    if referential:
+        for item in old[:2]:
+            add_history(item)
+    answer_units = units(answer)
+    order = sorted(range(len(answer_units)),key=lambda i:(
+        -relevance(answer_units[i],target),-int(bool(UNRESOLVED.search(answer_units[i]))),
+        i not in (0,len(answer_units)-1),i))
+    selected_answer = {}
+    seen = set()
+    for i in order[:64]:
+        sentence=answer_units[i]
+        normalized=" ".join(sentence.casefold().split())
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        excerpt=clip_tokens(sentence,tokenize,max(1,cap//4))
+        trial_selected={**selected_answer,i:excerpt}
+        trial={**data,"answer":"\n".join(trial_selected[j] for j in sorted(trial_selected))}
+        if excerpt and fits(trial):
+            selected_answer,data=trial_selected,trial
+    for item in old[:12]:
+        if item[0] not in history:
+            add_history(item)
+    if behavior:
+        trial={**data,"behavior_summary":behavior}
+        if fits(trial):
+            data=trial
+    summary=safe_json(data)
+    # Keep downstream intent/ranking/filtering aware of protected constraints.
+    current=data["current_query"]
+    for constraint in constraints:
+        if constraint not in current:
+            current += "\n"+constraint
+    ids=tuple([r["id"] for r in data["history"]]+[rows[-2]["id"],rows[-1]["id"]])
+    truncated=(data["current_query"]!=query or data["answer"]!=answer
+               or len(data["history"])!=len(rows)-2
+               or any(entry["content"]!=rows[i]["content"] for i,entry in history.items())
+               or bool(behavior and not data["behavior_summary"]))
+    return ContextSnapshot(ids,current,data["answer"],tuple(data["history"]),summary,
+        len(tokenize(summary,False)),truncated,
+        digest(json_text({"ids":ids,"summary":summary,
+                          "original_query_hash":digest(query),"original_answer_hash":digest(answer)})))
+
+
+def fit_expansion_context(snapshot, fits):
+    """Shrink optional fields without ever cutting a serialized JSON document."""
+    try:
+        data=deepcopy(strict_json(snapshot.summary))
+        if not isinstance(data,dict) or not isinstance(data.get("current_query"),str):
+            raise ValueError("snapshot")
+    except (ValueError,TypeError):
+        # Legacy snapshots must retain the visible source query, not invalid JSON.
+        data={"current_query":snapshot.current_query,"answer":snapshot.answer,
+              "history":list(snapshot.history),"behavior_summary":{}}
+    data.setdefault("constraints",list(dict.fromkeys(
+        s for s in units(snapshot.current_query) if CONSTRAINT.search(s))))
+    data.setdefault("history",[])
+    data.setdefault("answer","")
+    data.setdefault("behavior_summary",{})
+    while True:
+        excerpt=safe_json(data)
+        if fits(excerpt):
+            return excerpt
+        if data["behavior_summary"]:
+            data["behavior_summary"]={}
+        elif data["history"]:
+            data["history"].pop(0)
+        elif data["answer"]:
+            pieces=data["answer"].split("\n")
+            data["answer"]="\n".join(pieces[:-1]) if len(pieces)>1 else ""
+        else:
+            raise PipelineError("EXPANSION_PROTECTED_CONTEXT_TOO_LARGE")
