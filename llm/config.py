@@ -1,6 +1,6 @@
 """Single local JSON configuration, validated before native inference."""
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import hashlib
 import json
 import math
@@ -76,12 +76,23 @@ class Settings:
             raise FoundationError("INVALID_CONFIG")
         if not isinstance(self.PROMPT_TEMPLATE_VERSION, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", self.PROMPT_TEMPLATE_VERSION):
             raise FoundationError("INVALID_TEMPLATE_VERSION")
+        if MODEL_BYTES > self.MAX_DISK_MIB * 1024**2:
+            raise FoundationError("MODEL_EXCEEDS_DISK_BUDGET")
         self._relative(self.MODEL_PATH, "models")
         self._relative(self.DB_PATH, "local_data")
 
     @staticmethod
     def _relative(value, root):
         if not isinstance(value, str) or not value or "\\" in value or ":" in value or "\x00" in value:
+            raise FoundationError("INVALID_LOCAL_PATH")
+        # Reject Windows device paths, ADS, trailing dots/spaces and control characters
+        # even when configuration is inspected on Linux.
+        pieces = value.split("/")
+        reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+        reserved.update(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³")
+        if any(not p or p in (".", "..") or p.endswith((" ", ".")) or
+               any(ord(ch) < 32 or ch in '<>"|?*' for ch in p) or
+               p.split(".")[0].rstrip(" ").upper() in reserved for p in pieces):
             raise FoundationError("INVALID_LOCAL_PATH")
         path = Path(value)
         if path.is_absolute() or len(path.parts) < 2 or path.parts[0] != root or ".." in path.parts:
@@ -90,12 +101,16 @@ class Settings:
 
     def model_path(self, project_root: Path) -> Path:
         path = self._relative(self.MODEL_PATH, "models")
+        if str(project_root).startswith(("//", "\\\\")) or PureWindowsPath(str(project_root)).drive.startswith("\\\\"):
+            raise FoundationError("NONLOCAL_PROJECT_ROOT")
         root = project_root.resolve()
         allowed = root / "models"
         candidate = root / path
         # Do not follow a symlink or junction outside the local model directory.
         if allowed.resolve() != allowed or not candidate.resolve().is_relative_to(allowed):
             raise FoundationError("MODEL_PATH_ESCAPE")
+        if any(p.is_symlink() for p in (candidate, *candidate.parents) if p == allowed or p.is_relative_to(allowed)):
+            raise FoundationError("MODEL_SYMLINK_FORBIDDEN")
         if candidate.suffix.lower() != ".gguf":
             raise FoundationError("INVALID_MODEL_EXTENSION")
         return candidate.resolve()
@@ -107,7 +122,10 @@ class Settings:
     @classmethod
     def load(cls, path: Path):
         try:
-            raw = Path(path).read_bytes()
+            if str(path).startswith(("//", "\\\\")) or PureWindowsPath(str(path)).drive.startswith("\\\\"):
+                raise FoundationError("NONLOCAL_CONFIG_PATH")
+            with Path(path).open("rb") as stream:
+                raw = stream.read(65537)
             if len(raw) > 65536:
                 raise FoundationError("CONFIG_TOO_LARGE")
             def no_duplicates(pairs):
