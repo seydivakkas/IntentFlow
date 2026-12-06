@@ -99,15 +99,17 @@ class Service:
         candidate = CandidateQuery(row["id"], row["label"], row["intent"], row["source"])
         return row, candidate
 
-    def _event(self, c, cid, convo, candidate, kind):
+    def _event(self, c, cid, convo, candidate, kind, correlation=None):
         if not convo["consent"]:
             return None
         ev = learning.event(candidate, kind, convo["learning_epoch"])
+        before = self._stats(c,cid,convo).get(ev.intent,{})
         eid = uid()
         cursor = c.execute("INSERT OR IGNORE INTO behavior_events VALUES(?,?,?,?,?,?,?,?)",
                            (eid, cid, ev.candidate_id, ev.intent, ev.event_type, ev.epoch, ev.schema_version, now()))
         if cursor.rowcount:
-            self.db.audit(c, uid(), "learning_event", {"kind": kind, "intent": ev.intent, "epoch": ev.epoch})
+            after = self._stats(c,cid,convo).get(ev.intent,{})
+            self.db.audit(c, correlation or uid(), "learning_event", {"kind": kind, "intent": ev.intent, "epoch": ev.epoch, "counts_before":before,"counts_after":after})
             return eid
         return None
 
@@ -131,6 +133,8 @@ class Service:
                 if prior["request_hash"] != request_hash:
                     raise PipelineError("IDEMPOTENCY_KEY_CONFLICT")
                 return self._response(c, prior["id"])
+            if c.execute("SELECT COUNT(*) FROM turns WHERE conversation_id=?",(cid,)).fetchone()[0] >= 100:
+                raise PipelineError("CONVERSATION_TURN_LIMIT_EXPORT_OR_NEW")
             tid, expanded_id, expanded, selected, previous = uid(), None, None, None, None
             latest = self._latest(c, cid)
             if suggestion_id is not None:
@@ -153,7 +157,7 @@ class Service:
                 c.execute("INSERT INTO expanded_prompts VALUES(?,?,?,?,?,?,?,?)",
                     (expanded_id,tid,selected.id,previous["snapshot_id"],digest(EXPAND[0]),
                      json_text(obj(expanded)),expanded.prompt_hash,expanded.token_count))
-                self._event(c,cid,convo,selected,"click")
+                self._event(c,cid,convo,selected,"click",tid)
             try:
                 answer = self.model.generate(prompt, purpose="expanded_prompt" if expanded else "answer")
             except FoundationError as exc:
@@ -168,14 +172,16 @@ class Service:
                     result = self.model.generate(rows, purpose=purpose)
                 except FoundationError as exc:
                     self.db.audit(c,tid,"analysis_model_error",{"stage":stage,"error_code":str(exc)})
-                    raise PipelineError(str(exc)) from None
+                    if str(exc) in ("INVALID_MODEL_OUTPUT","PROMPT_TOKEN_LIMIT","INPUT_CHARACTER_LIMIT"):
+                        raise PipelineError(str(exc)) from None
+                    raise
                 self._log_run(c,tid,stage,result)
                 return result
 
             # Save answer and successful analysis traces even when no valid triple is produced.
             # Candidate rows/ranks/impressions commit together or not at all.
             try:
-                snap = context.build_context(self.db.history(c,cid,20), self.model,self.settings)
+                snap = context.build_context(self.db.history(c,cid,20), self.model,self.settings,self._stats(c,cid,convo))
                 snap_id = uid()
                 c.execute("INSERT INTO context_snapshots VALUES(?,?,?,?,?,?,?)",
                           (snap_id,tid,assistant_id,snap.schema_version,json_text(obj(snap)),snap.input_hash,snap.token_count))
@@ -194,7 +200,7 @@ class Service:
                         c.execute("INSERT INTO ranking_results VALUES(?,?,?,?,?,?)",
                                   (uid(),q.id,card.score,card.rank,json_text(card.features),card.schema_version))
                         # Operationally an offered impression, not proof browser rendered it.
-                        self._event(c,cid,convo,q,"impression")
+                        self._event(c,cid,convo,q,"impression",tid)
                     c.execute("RELEASE save_candidates")
                 except BaseException:
                     c.execute("ROLLBACK TO save_candidates")

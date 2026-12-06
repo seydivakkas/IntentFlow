@@ -21,7 +21,7 @@ def clip_tokens(text, tokenize, cap):
     return value
 
 
-def build_context(rows, model, settings):
+def build_context(rows, model, settings, behavior=None):
     if len(rows) < 2 or rows[-2]["role"] != "user" or rows[-1]["role"] != "assistant":
         raise PipelineError("CONTEXT_TURN_REQUIRED")
     cap = min(settings.MAX_CONTEXT_TOKENS // 2, 1200)
@@ -35,11 +35,15 @@ def build_context(rows, model, settings):
         if len(model.tokenize(json_text(older + [entry]), False)) > cap // 4:
             break
         older.insert(0, entry)
+    stats = behavior or {}
     def pack():
-        return json_text({"current_query": current, "answer": reply, "history": older})
+        return json_text({"current_query": current, "answer": reply, "history": older, "behavior_summary": stats})
     summary = pack()
     while len(model.tokenize(summary, False)) > cap and older:
         older.pop(0)
+        summary = pack()
+    if len(model.tokenize(summary, False)) > cap and stats:
+        stats = {}
         summary = pack()
     while len(model.tokenize(summary, False)) > cap and reply:
         reply = reply[:len(reply)//2]

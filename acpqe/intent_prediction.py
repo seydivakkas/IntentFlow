@@ -32,6 +32,8 @@ def predict(snapshot, run):
     try:
         raw = run("intent", [{"role": "system", "content": fill_labels(INTENT[1], INTENTS)},
                              {"role": "user", "content": snapshot.summary}], "suggestions")
+        if raw.metrics.get("finish_reason") != "stop":
+            return base
         value = strict_json(raw.text)
         if not isinstance(value, dict) or set(value) != {"current", "next_intent", "confidence"}:
             raise ValueError("schema")

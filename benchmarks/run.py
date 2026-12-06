@@ -65,6 +65,7 @@ def main():
             start=time.perf_counter()
             turn=service.turn(cid,uuid4().hex,query=query)
             pipeline_ms=(time.perf_counter()-start)*1000
+            trace=service.export(cid)
             cards=turn["suggestions"]
             labels=[c["intent"] for c in cards]
             selected=next((c for c in cards if c["intent"]==scenario["target_intent"]),None)
@@ -77,12 +78,16 @@ def main():
                 "plain_answer_metrics":plain.metrics,"plain_answer_latency_ms":answer_ms,
                 "simple":{**score(simple,scenario["target_intent"]),"intents":simple,"latency_ms":basic_ms,"metrics":basic_metrics},
                 "acpqe":{**score(labels,scenario["target_intent"]),"intents":labels,"latency_ms":pipeline_ms,
-                    "status":turn["status"],"cards":cards,"model_runs":turn["model_runs"]},
+                    "status":turn["status"],"cards":cards,"model_runs":turn["model_runs"],
+                    "context_snapshot":json.loads(trace["context_snapshots"][0]["payload"]) if trace["context_snapshots"] else None,
+                    "intent_result":json.loads(trace["intent_predictions"][0]["payload"]) if trace["intent_predictions"] else None},
                 "synthetic_followup":{"manual_prompt_chars":len(scenario["manual_followup"]),
                     "selection_found":selected is not None,
                     "clicked_label_chars":len(selected["label"]) if selected else None,
                     "expanded_prompt_chars":len(follow["expanded_prompt"]["text"]) if follow and follow["expanded_prompt"] else None,
                     "actual_typing_time_measured":False,"followup_status":follow["status"] if follow else None}})
+    if not rows:
+        raise RuntimeError("NO_SCENARIOS")
     def aggregate(key):
         values=[r[key] for r in rows]
         times=sorted(r["latency_ms"] for r in values)
@@ -93,7 +98,7 @@ def main():
         "simple":aggregate("simple"),"acpqe":aggregate("acpqe"),"rows":rows,
         "limitations":["Synthetic target intents, not human-labelled gold or measured typing time.",
             "Simple baseline compares answer + one candidate call; ACPQE includes context, intent and ranking.",
-            "Cold vs warm and trained/adaptive vs non-adaptive held-out ablation remain separate experiments.",
+            "Run benchmarks.ablation for controlled synthetic train/held-out ranking ablation. Real user adaptation and context-only ablation remain separate experiments.",
             "No publication or real acceptance is implied by this report."]}
     print(json.dumps(report,ensure_ascii=False,indent=2))
     return 0

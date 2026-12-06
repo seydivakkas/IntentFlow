@@ -52,7 +52,7 @@ try {
         Assert-Local $_.FullName
         Copy-Item -LiteralPath $_.FullName -Destination $Wheels
     }
-    [IO.File]::WriteAllText($Combined,([IO.File]::ReadAllText($F01Pins)+"\n"+[IO.File]::ReadAllText($AppPins)).Replace('\n',[Environment]::NewLine),$Utf8)
+    [IO.File]::WriteAllText($Combined,([IO.File]::ReadAllText($F01Pins)+[Environment]::NewLine+[IO.File]::ReadAllText($AppPins)),$Utf8)
     # New venv, F01 prepared environment remains unchanged.
     Run $F01Python @('-m','pip','--isolated','--disable-pip-version-check','download','--no-deps','--only-binary=:all:','--no-cache-dir','--index-url','https://pypi.org/simple','--dest',$Wheels,'-r',$AppPins)
     Run $F01Python @('-I',$Helper,'record',$Wheels,$Combined,$Manifest,$Lock)

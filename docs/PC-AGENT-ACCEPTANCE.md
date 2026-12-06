@@ -42,7 +42,8 @@ Keep stdout/exit status and packet-capture evidence locally under local_data. E2
 ## 3. F11 benchmark
 Stop both API and UI before loading the model in the benchmark process; avoid simultaneous GPU model copies.
 
-    & $python -m benchmarks.run --config $config --limit 12
+    & $python -m benchmarks.run --config $config --limit 12 | Set-Content -Encoding UTF8 .\local_data\benchmark-report.json
+    & $python -m benchmarks.ablation --report .\local_data\benchmark-report.json
 
 Initial dataset is explicitly synthetic, not an independently human-labelled gold set. Capture actual results. Extend held-out evaluation and context/ranking ablations, including consent-controlled behavior adaptation and manual prompt-writing time. Never turn illustrative or mock metrics into measured results.
 

@@ -15,7 +15,7 @@ F00: PR #2 merge edildi. PR #3/#4/#5 merged görünüyordu; main a90f8f0 ağacı
 | F08 | SQLite consent/epoch/feedback/reset/export | Bekliyor |
 | F09 | Bağımsız Streamlit, yerel API | Bekliyor |
 | F10 | Gerçek API kabul çalıştırıcısı ve testler | Bekliyor |
-| F11 | Başlangıç benchmark | Bekliyor; bağımsız değerlendirme/ablation gerekli |
+| F11 | Başlangıç benchmark ve kontrollü ranking ablation | Bekliyor; bağımsız insan değerlendirmesi gerekli |
 | F12 | Release checklist/handoff | Yayınlanmadı; BLOKE |
 
 Yeni kodlar bu PR'da yazıldı; Windows, paket çözümü, yeni testler, Qwen inference, UI, benchmark, OS ağ izolasyonu çalıştırılmadı. Önceki PR #4 11/11 ve #5 7/7 kayıtları tarihsel; yeni commit'in kanıtı değildir. [PC ajanı](docs/PC-AGENT-ACCEPTANCE.md).
