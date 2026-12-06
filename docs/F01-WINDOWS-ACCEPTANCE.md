@@ -19,7 +19,7 @@ CPU istenirse yalnızca -Backend CPU seç. Her backend için ayrı bundle, wheel
 Prepare yalnız bu açık komutta indirir:
 1. Sabit Qwen GGUF (yoksa) geçici dosyaya indirilir, doğrulandıktan sonra atomik isim değişikliği yapılır.
 2. PyPI sabit runtime 0.3.38 sdist SHA-256 indirmeden önce metadata ile eşleştirilir ve çalıştırılmadan önce gerçek dosya hash'i kontrol edilir.
-3. CPU/CUDA ayrı derlenir. Diğer sekiz değil, lock içindeki runtime dışı 7 bağımlılık wheel olarak alınır; paket envanteri tam pin setiyle eşleştirilir.
+3. CPU/CUDA ayrı derlenir. Lock içindeki runtime dışı 7 bağımlılık wheel olarak alınır; paket envanteri tam pin setiyle eşleştirilir.
 4. Yerel wheel SHA-256 lock üretilir. Yeni runtime venv'e --no-index --no-deps --only-binary :all: --require-hashes ile yerel kurulum yapılır ve pip check çalışır.
 5. Hazır marker, config ve rapor oluşturulur. Native model yüklenmez; bu aşama F01 kabulü değildir.
 
