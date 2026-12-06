@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 from backend.client import Client, LocalAPIError
 from llm.config import Settings
-from frontend.formatting import intent_label, model_display_name, safe_html
+from frontend.formatting import dash, intent_label, model_display_name, safe_html
 
 THEME_LABELS = {"light": "Gündüz", "dark": "Gece", "auto": "Sistem"}
 
@@ -41,6 +41,11 @@ def view() -> dict:
     return st.session_state.get("view", {})
 
 
+def active_config() -> dict:
+    """Return live backend config from GET /v1/config (empty dict if API unreachable)."""
+    return view().get("config") or {}
+
+
 def submit(method: str, path: str, body=None, after_page: str | None = None, toast: str | None = None) -> None:
     st.session_state.pending = {
         "method": method,
@@ -57,7 +62,7 @@ def send_pending() -> None:
     if pending is None:
         return
     try:
-        m_name = model_display_name(settings(), view().get("health"))
+        m_name = model_display_name(active_config() or settings(), view().get("health"))
         with st.spinner(f"Yerel model ({m_name}) çalışıyor..."):
             api().call(pending["method"], pending["path"], pending["body"])
         after_page = pending.get("after_page")
@@ -200,7 +205,7 @@ def ranking_bar(weights: dict | None) -> None:
 def tile_html(label: str, value: object, note: str = "") -> str:
     return (
         f"<div class='if-panel'><small>{safe_html(label)}</small>"
-        f"<div class='if-metric'>{safe_html(value)}</div>"
+        f"<div class='if-metric'>{safe_html(dash(value))}</div>"
         f"<small>{safe_html(note)}</small></div>"
     )
 
@@ -226,7 +231,7 @@ def bar(value: float) -> None:
 def line(left: object, right: object) -> None:
     html(
         f"<div class='if-line'><span>{safe_html(left)}</span>"
-        f"<small>{safe_html(right)}</small></div>"
+        f"<small>{safe_html(dash(right))}</small></div>"
     )
 
 

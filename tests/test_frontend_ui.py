@@ -12,6 +12,7 @@ from acpqe.contracts import CandidateQuery, ContextSnapshot, IntentResult
 from backend.service import Service
 from frontend.formatting import (
     backend_mode,
+    dash,
     event_counts,
     find_prediction,
     find_snapshot,
@@ -71,9 +72,13 @@ class FrontendUITests(unittest.TestCase):
             model_display_name(SimpleNamespace(MODEL_PATH="", MODEL_VERSION="v1"), {"model": "fallback-m"}),
             "fallback-m",
         )
-        self.assertEqual(format_bytes(None), "—")
+        self.assertEqual(format_bytes(None), "-")
         self.assertEqual(format_bytes(512 * 1048576), "512.0 MiB")
         self.assertEqual(format_bytes(2 * 1073741824), "2.00 GiB")
+        self.assertEqual(dash(None), "-")
+        self.assertEqual(dash("   "), "-")
+        self.assertEqual(dash("ok"), "ok")
+        self.assertEqual(short_hash(""), "-")
 
     def test_ranking_weights_and_runtime_stats(self):
         snap = ContextSnapshot(("m1",), "test query", "test answer", (), "", 10, False, "h1")
@@ -87,21 +92,58 @@ class FrontendUITests(unittest.TestCase):
         self.assertIn("weights", ranked[0].features)
         self.assertAlmostEqual(sum(ranked[0].features["weights"].values()), 1.0, places=6)
 
+        ranked_custom = rank(
+            cands,
+            snap,
+            intent,
+            {},
+            weights={"relevance": 0, "intent_affinity": 100, "learned": 0, "novelty": 0},
+        )
+        self.assertAlmostEqual(ranked_custom[0].features["weights"]["intent_affinity"], 1.0, places=6)
+        self.assertEqual(ranked_custom[0].candidate.intent, "practice")
+
         class _StubModel:
             load_metrics = {"cold_start_ms": 12.5}
+            is_loaded = True
+            load_error = None
             def tokenize(self, text, special=False):
                 return list(text.encode("utf-8"))
             def generate(self, messages, purpose="answer"):
                 return GenerationResult("ok", {"latency_ms": 50.0, "tokens_per_second_end_to_end": 20.0})
 
         with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "models").mkdir()
+            (root / "models" / "custom-test.gguf").write_bytes(b"GGUF" + b"\x00" * 16)
             cfg = Settings.load(ROOT / "config.example.json")
-            svc = Service(Database(Path(tmp), cfg), _StubModel(), cfg, root=Path(tmp))
-            stats = svc.runtime_stats()
+            svc = Service(Database(root, cfg), _StubModel(), cfg, root=root)
+
+            models = svc.list_local_models()
+            self.assertEqual(len(models), 1)
+            self.assertEqual(models[0]["path"], "models/custom-test.gguf")
+
+            updated = svc.update_config({
+                "MODEL_PATH": "models/custom-test.gguf",
+                "TEMPERATURE": 0.4,
+                "ranking_weights": {"relevance": 50, "intent_affinity": 20, "learned": 20, "novelty": 10},
+            })
+            self.assertEqual(updated["config"]["MODEL_PATH"], "models/custom-test.gguf")
+            self.assertAlmostEqual(updated["config"]["TEMPERATURE"], 0.4, places=4)
+
+            # Persistence across Service restart
+            svc2 = Service(Database(root, cfg), _StubModel(), cfg, root=root)
+            self.assertEqual(svc2.get_config()["MODEL_PATH"], "models/custom-test.gguf")
+            self.assertAlmostEqual(svc2.get_config()["TEMPERATURE"], 0.4, places=4)
+
+            # Invalid token budget rejected
+            with self.assertRaises(Exception):
+                svc2.update_config({"N_CTX": 1024, "MAX_CONTEXT_TOKENS": 900, "MAX_RESPONSE_TOKENS": 300})
+
+            stats = svc2.runtime_stats()
             self.assertEqual(stats["conversation_count"], 0)
             self.assertEqual(stats["run_count"], 0)
             self.assertEqual(stats["load_metrics"]["cold_start_ms"], 12.5)
-            self.assertFalse(stats["model_file_exists"])
+            self.assertTrue(stats["model_file_exists"])
             self.assertIn("ranking_weights", stats)
 
     def test_export_helpers(self):
@@ -149,7 +191,7 @@ class FrontendUITests(unittest.TestCase):
             {"stage": "intent", "metadata": {"fixture_only": True}},
         ]
         self.assertEqual(latest_metrics(runs)["latency_ms"], 120.5)
-        self.assertEqual(mib(None), "—")
+        self.assertEqual(mib(None), "-")
         self.assertEqual(mib(1048576 * 512), "512 MiB")
         self.assertEqual(short_hash("abcdef1234567890", 6), "abcdef")
 

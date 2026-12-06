@@ -15,7 +15,7 @@ from frontend.common import (
     tiles,
     view,
 )
-from frontend.formatting import safe_html
+from frontend.formatting import dash, safe_html
 
 page_header("P03 · M03 / M04", "Öneri ve sıralama laboratuvarı")
 cid, data = require_conversation()
@@ -25,29 +25,32 @@ latest = data.get("latest")
 enabled = bool(data["conversation"]["consent"])
 busy = st.session_state.pending is not None
 
-if not latest or latest.get("status") != "complete" or not latest.get("suggestions"):
-    st.info("Henüz tamamlanmış öneri seti yok.")
-    footer()
-    st.stop()
-
-suggestions = latest["suggestions"]
-first_features = suggestions[0].get("features") or {}
-weights_version = first_features.get("weights_version", runtime.get("ranking_version", "—"))
-min_obs = first_features.get("minimum_observations", runtime.get("minimum_observations", "—"))
-weights = first_features.get("weights") or runtime.get("ranking_weights")
+suggestions = (latest or {}).get("suggestions") or []
+first_features = suggestions[0].get("features") if suggestions else {}
+weights_version = dash((first_features or {}).get("weights_version") or runtime.get("ranking_version"))
+min_obs = dash((first_features or {}).get("minimum_observations") or runtime.get("minimum_observations"))
+weights = (first_features or {}).get("weights") or runtime.get("ranking_weights")
 
 tiles([
-    ("Aday", len(suggestions), "Başarılı turda sabit üç"),
-    ("Ranking", weights_version, "Backend deterministik skor"),
+    ("Aday", len(suggestions) if suggestions else "-", "Başarılı turda sabit 3"),
+    ("Ranking", weights_version, "Dinamik ağırlıklı skor"),
     ("Öğrenme", "Açık" if enabled else "Kapalı", "Yalnız bu konuşmada"),
 ])
 
 with st.container(border=True):
-    st.subheader("Aktif Sıralama Ağırlıkları")
+    h_l, h_r = st.columns([3, 1.2], vertical_alignment="center")
+    with h_l:
+        st.subheader("Aktif Sıralama Ağırlıkları")
+    with h_r:
+        if st.button("Ağırlıkları düzenle", use_container_width=True):
+            st.switch_page("views/settings.py")
     ranking_bar(weights)
-    st.caption(
-        f"{weights_version} · ağırlıklar backend'de sabittir; minimum gözlem: {min_obs}."
-    )
+    st.caption(f"Sürüm: {weights_version} · Minimum gözlem: {min_obs}")
+
+if not latest or latest.get("status") != "complete" or not suggestions:
+    st.info("Henüz tamamlanmış öneri seti yok.")
+    footer()
+    st.stop()
 
 for card in suggestions:
     features = card.get("features") or {}
@@ -59,7 +62,7 @@ for card in suggestions:
             f"<span class='if-accent if-score'><strong>{card['score']:.3f}</strong></span>"
             "</div>"
         )
-        st.caption(f"Kaynak: {card.get('source', '—')} · Gözlem sayısı: {features.get('observations', 0)}")
+        st.caption(f"Kaynak: {dash(card.get('source'))} · Gözlem sayısı: {dash(features.get('observations'))}")
         c_left, c_right = st.columns(2)
         items = (
             ("Bağlam uygunluğu", "relevance"),

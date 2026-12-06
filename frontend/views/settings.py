@@ -1,15 +1,45 @@
-"""P08 · Gelişmiş ayarlar (CONFIGURATION)."""
+"""P08 · Gelişmiş ayarlar (CONFIGURATION) — canlı etkileşimli backend yapılandırması."""
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
 import streamlit as st
-from frontend.common import footer, line, page_header, ranking_bar, settings, stacked_bar, view
-from frontend.formatting import backend_mode
+from backend.client import LocalAPIError
+from frontend.common import active_config, api, footer, html, page_header, ranking_bar, stacked_bar, view
+from frontend.formatting import backend_mode, dash
 
 page_header("P08 · CONFIGURATION", "Gelişmiş ayarlar")
-cfg = settings()
-runtime = ((view().get("health") or {}).get("runtime")) or {}
+
+ctx = view()
+if not ctx.get("api_ok"):
+    st.error("Yerel API erişilemiyor: " + dash(ctx.get("api_error")))
+    footer()
+    st.stop()
+
+cfg = active_config()
+cfg_hash = cfg.get("config_hash", "")
+
+# Backend config değiştikçe form taslağını canlı config'e senkronize et
+if st.session_state.get("p08_synced_hash") != cfg_hash:
+    rw = cfg.get("ranking_weights") or {}
+    st.session_state["p08_temp"] = float(cfg.get("TEMPERATURE", 0.0))
+    st.session_state["p08_top_p"] = float(cfg.get("TOP_P", 0.95))
+    st.session_state["p08_seed"] = int(cfg.get("SEED", 42))
+    st.session_state["p08_backend"] = backend_mode(cfg) if backend_mode(cfg) in ("CPU", "CUDA") else "CPU"
+    st.session_state["p08_threads"] = int(cfg.get("N_THREADS", 6))
+    st.session_state["p08_gpu_layers"] = int(cfg.get("N_GPU_LAYERS", 0))
+    st.session_state["p08_n_ctx"] = int(cfg.get("N_CTX", 4096))
+    st.session_state["p08_max_ctx"] = int(cfg.get("MAX_CONTEXT_TOKENS", 3072))
+    st.session_state["p08_max_resp"] = int(cfg.get("MAX_RESPONSE_TOKENS", 512))
+    st.session_state["p08_intent_thr"] = float(cfg.get("intent_threshold", 0.6))
+    st.session_state["p08_max_sugg"] = int(cfg.get("MAX_SUGGESTION_TOKENS", 256))
+    st.session_state["p08_max_prompt"] = int(cfg.get("MAX_PROMPT_TOKENS", 1024))
+    st.session_state["p08_w_rel"] = int(round(float(rw.get("relevance", 30))))
+    st.session_state["p08_w_aff"] = int(round(float(rw.get("intent_affinity", 25))))
+    st.session_state["p08_w_lrn"] = int(round(float(rw.get("learned", 35))))
+    st.session_state["p08_w_nov"] = int(round(float(rw.get("novelty", 10))))
+    st.session_state["p08_min_obs"] = int(cfg.get("min_observations", 3))
+    st.session_state["p08_smooth"] = int(cfg.get("smoothing", 4))
+    st.session_state["p08_synced_hash"] = cfg_hash
 
 
 def _sync_scores() -> None:
@@ -25,52 +55,82 @@ tabs = st.tabs(["Inference", "Bağlam", "Öneri ve prompt", "Ranking", "Öğrenm
 with tabs[0]:
     with st.container(border=True):
         st.subheader("Üretim parametreleri")
-        line("TEMPERATURE", cfg.TEMPERATURE)
-        line("TOP_P", cfg.TOP_P)
-        line("SEED", cfg.SEED)
-        line("Çalışma modu", backend_mode(cfg))
-        line("N_THREADS", cfg.N_THREADS)
-        line("N_GPU_LAYERS", "Tümü (-1)" if cfg.N_GPU_LAYERS == -1 else cfg.N_GPU_LAYERS)
+        c1, c2 = st.columns(2)
+        with c1:
+            st.slider("Temperature", 0.0, 2.0, step=0.05, key="p08_temp")
+            st.number_input("Seed", min_value=0, max_value=2147483647, step=1, key="p08_seed")
+            st.slider("CPU threads (N_THREADS)", 1, 32, step=1, key="p08_threads")
+        with c2:
+            st.slider("Top-P", 0.05, 1.0, step=0.05, key="p08_top_p")
+            st.selectbox("Çalışma modu", ["CPU", "CUDA"], key="p08_backend")
+            if st.session_state["p08_backend"] == "CPU":
+                st.caption("CPU modunda GPU layers 0 olarak uygulanır.")
+            else:
+                st.slider("GPU layers (N_GPU_LAYERS)", -1, 64, step=1, key="p08_gpu_layers")
 
 with tabs[1]:
     with st.container(border=True):
         st.subheader("Context Intelligence")
-        stacked_bar(cfg.MAX_CONTEXT_TOKENS, cfg.MAX_RESPONSE_TOKENS, cfg.N_CTX, "Bağlam", "Yanıt")
-        line("N_CTX", cfg.N_CTX)
-        line("MAX_CONTEXT_TOKENS", cfg.MAX_CONTEXT_TOKENS)
-        line("MAX_RESPONSE_TOKENS", cfg.MAX_RESPONSE_TOKENS)
-        line("MAX_INPUT_CHARS", cfg.MAX_INPUT_CHARS)
+        stacked_bar(
+            int(st.session_state["p08_max_ctx"]),
+            int(st.session_state["p08_max_resp"]),
+            int(st.session_state["p08_n_ctx"]),
+            "Girdi bağlamı",
+            "Maks. yanıt",
+        )
+        c1, c2 = st.columns(2)
+        with c1:
+            st.slider("Runtime context (N_CTX)", 512, 16384, step=256, key="p08_n_ctx")
+            st.slider("Maksimum yanıt token'ı", 128, 4096, step=64, key="p08_max_resp")
+        with c2:
+            st.slider("Maksimum girdi bağlamı", 256, 8192, step=128, key="p08_max_ctx")
+            st.slider("Niyet güven eşiği", 0.0, 1.0, step=0.05, key="p08_intent_thr")
 
 with tabs[2]:
     with st.container(border=True):
         st.subheader("Next Query Generation & Prompt Expansion")
-        line("NUM_SUGGESTIONS", f"{cfg.NUM_SUGGESTIONS} (sabit)")
-        line("MAX_SUGGESTION_TOKENS", cfg.MAX_SUGGESTION_TOKENS)
-        line("MAX_PROMPT_TOKENS", cfg.MAX_PROMPT_TOKENS)
-        line("PROMPT_TEMPLATE_VERSION", cfg.PROMPT_TEMPLATE_VERSION)
+        st.caption(f"Takip önerisi sayısı: {dash(cfg.get('NUM_SUGGESTIONS'))} (sabit) · Şablon: {dash(cfg.get('PROMPT_TEMPLATE_VERSION'))}")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.slider("Öneri çıktı bütçesi (MAX_SUGGESTION_TOKENS)", 64, 1024, step=32, key="p08_max_sugg")
+        with c2:
+            st.slider("Prompt bütçesi (MAX_PROMPT_TOKENS)", 128, 4096, step=64, key="p08_max_prompt")
 
 with tabs[3]:
     with st.container(border=True):
         st.subheader("Adaptive Ranking")
-        ranking_bar(runtime.get("ranking_weights"))
-        st.write(
-            f"Sıralama backend'de `{runtime.get('ranking_version', 'rank.v1')}` deterministik formülüyle çalışır; "
-            "ağırlıklar yapılandırma veya arayüz üzerinden değiştirilemez."
-        )
+        draft_weights = {
+            "relevance": float(st.session_state["p08_w_rel"]),
+            "intent_affinity": float(st.session_state["p08_w_aff"]),
+            "learned": float(st.session_state["p08_w_lrn"]),
+            "novelty": float(st.session_state["p08_w_nov"]),
+        }
+        if sum(draft_weights.values()) > 0:
+            ranking_bar(draft_weights)
+        else:
+            st.error("En az bir ranking ağırlığı 0'dan büyük olmalıdır.")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.slider("Bağlam uygunluğu", 0, 100, step=1, key="p08_w_rel")
+            st.slider("Geçmiş davranış (öğrenme)", 0, 100, step=1, key="p08_w_lrn")
+        with c2:
+            st.slider("Niyet uygunluğu", 0, 100, step=1, key="p08_w_aff")
+            st.slider("Yenilik", 0, 100, step=1, key="p08_w_nov")
 
 with tabs[4]:
     with st.container(border=True):
         st.subheader("Behavioral Learning")
-        st.write(
-            "Davranışsal öğrenme konuşma bazlıdır, yalnızca açık izinle etkinleşir ve "
-            "sıfırlandığında yeni bir dönem (epoch) başlatır; model ağırlıkları değişmez."
-        )
+        c1, c2 = st.columns(2)
+        with c1:
+            st.slider("Minimum gözlem (min_observations)", 1, 20, step=1, key="p08_min_obs")
+        with c2:
+            st.slider("Öncül gücü (smoothing)", 1, 20, step=1, key="p08_smooth")
         if st.button("Davranışsal bellek sayfasına git"):
             st.switch_page("views/memory.py")
 
 with tabs[5]:
     with st.container(border=True):
-        st.subheader("Görünüm ve tema")
+        st.subheader("Görünüm ve tema (anında uygulanır)")
         st.checkbox(
             "Sohbette öneri skorlarını göster",
             value=bool(st.session_state.show_scores),
@@ -83,17 +143,118 @@ with tabs[5]:
             key="w_show_prompt",
             on_change=_sync_prompt,
         )
-        st.caption("Tema başlıktaki düğmelerdedir; tercihler yalnız bu oturumda kalır.")
+        st.caption("Tema seçimi sayfa üst başlığındaki Gündüz / Gece / Sistem düğmelerindedir.")
 
-with st.container(border=True):
-    st.subheader("Aktif yapılandırma")
-    payload = {**asdict(cfg), "config_hash": cfg.config_hash}
-    st.json(payload)
+effective_gpu = 0 if st.session_state["p08_backend"] == "CPU" else int(st.session_state["p08_gpu_layers"])
+patch_payload = {
+    "TEMPERATURE": float(st.session_state["p08_temp"]),
+    "TOP_P": float(st.session_state["p08_top_p"]),
+    "SEED": int(st.session_state["p08_seed"]),
+    "N_THREADS": int(st.session_state["p08_threads"]),
+    "N_GPU_LAYERS": effective_gpu,
+    "N_CTX": int(st.session_state["p08_n_ctx"]),
+    "MAX_CONTEXT_TOKENS": int(st.session_state["p08_max_ctx"]),
+    "MAX_RESPONSE_TOKENS": int(st.session_state["p08_max_resp"]),
+    "MAX_SUGGESTION_TOKENS": int(st.session_state["p08_max_sugg"]),
+    "MAX_PROMPT_TOKENS": int(st.session_state["p08_max_prompt"]),
+    "intent_threshold": float(st.session_state["p08_intent_thr"]),
+    "min_observations": int(st.session_state["p08_min_obs"]),
+    "smoothing": int(st.session_state["p08_smooth"]),
+    "ranking_weights": {
+        "relevance": float(st.session_state["p08_w_rel"]),
+        "intent_affinity": float(st.session_state["p08_w_aff"]),
+        "learned": float(st.session_state["p08_w_lrn"]),
+        "novelty": float(st.session_state["p08_w_nov"]),
+    },
+}
+
+cur_rw = cfg.get("ranking_weights") or {}
+current_comparable = {
+    "TEMPERATURE": float(cfg.get("TEMPERATURE", 0.0)),
+    "TOP_P": float(cfg.get("TOP_P", 0.95)),
+    "SEED": int(cfg.get("SEED", 42)),
+    "N_THREADS": int(cfg.get("N_THREADS", 6)),
+    "N_GPU_LAYERS": int(cfg.get("N_GPU_LAYERS", 0)),
+    "N_CTX": int(cfg.get("N_CTX", 4096)),
+    "MAX_CONTEXT_TOKENS": int(cfg.get("MAX_CONTEXT_TOKENS", 3072)),
+    "MAX_RESPONSE_TOKENS": int(cfg.get("MAX_RESPONSE_TOKENS", 512)),
+    "MAX_SUGGESTION_TOKENS": int(cfg.get("MAX_SUGGESTION_TOKENS", 256)),
+    "MAX_PROMPT_TOKENS": int(cfg.get("MAX_PROMPT_TOKENS", 1024)),
+    "intent_threshold": float(cfg.get("intent_threshold", 0.6)),
+    "min_observations": int(cfg.get("min_observations", 3)),
+    "smoothing": int(cfg.get("smoothing", 4)),
+    "ranking_weights": {
+        "relevance": float(cur_rw.get("relevance", 30)),
+        "intent_affinity": float(cur_rw.get("intent_affinity", 25)),
+        "learned": float(cur_rw.get("learned", 35)),
+        "novelty": float(cur_rw.get("novelty", 10)),
+    },
+}
+is_dirty = patch_payload != current_comparable
+
+if is_dirty:
+    html("<div class='if-dirty'>Kaydedilmemiş yapılandırma değişiklikleri var.</div>")
+
+b1, b2, b3, b4 = st.columns([1.6, 1, 1.2, 1.4])
+with b1:
+    if st.button("Kaydet ve uygula", type="primary", disabled=not is_dirty, use_container_width=True):
+        try:
+            res = api().call("PUT", "/v1/config", patch_payload)
+            st.session_state["p08_synced_hash"] = ""
+            if res.get("reload_error"):
+                st.session_state.toast_msg = f"Ayarlar kaydedildi (model uyarısı: {res['reload_error']})."
+            else:
+                st.session_state.toast_msg = "Ayarlar kaydedildi ve backend'e uygulandı."
+            st.rerun()
+        except LocalAPIError as exc:
+            st.error("Ayarlar reddedildi: " + str(exc))
+with b2:
+    if st.button("Vazgeç", disabled=not is_dirty, use_container_width=True):
+        st.session_state["p08_synced_hash"] = ""
+        st.rerun()
+with b3:
+    if st.button("Varsayılana dön", use_container_width=True):
+        defs = cfg.get("defaults") or {}
+        if defs:
+            try:
+                api().call(
+                    "PUT",
+                    "/v1/config",
+                    {
+                        "MODEL_PATH": defs["MODEL_PATH"],
+                        "TEMPERATURE": float(defs["TEMPERATURE"]),
+                        "TOP_P": float(defs["TOP_P"]),
+                        "SEED": int(defs["SEED"]),
+                        "N_THREADS": int(defs["N_THREADS"]),
+                        "N_GPU_LAYERS": int(defs["N_GPU_LAYERS"]),
+                        "N_CTX": int(defs["N_CTX"]),
+                        "MAX_CONTEXT_TOKENS": int(defs["MAX_CONTEXT_TOKENS"]),
+                        "MAX_RESPONSE_TOKENS": int(defs["MAX_RESPONSE_TOKENS"]),
+                        "MAX_SUGGESTION_TOKENS": int(defs["MAX_SUGGESTION_TOKENS"]),
+                        "MAX_PROMPT_TOKENS": int(defs["MAX_PROMPT_TOKENS"]),
+                        "intent_threshold": float(defs["intent_threshold"]),
+                        "min_observations": int(defs["min_observations"]),
+                        "smoothing": int(defs["smoothing"]),
+                        "ranking_weights": defs["ranking_weights"],
+                    },
+                )
+                st.session_state["p08_synced_hash"] = ""
+                st.session_state.toast_msg = "Varsayılan yapılandırmaya dönüldü."
+                st.rerun()
+            except LocalAPIError as exc:
+                st.error(str(exc))
+with b4:
+    export_cfg = {k: v for k, v in cfg.items() if k != "defaults"}
     st.download_button(
         "Aktif ayarları JSON indir",
-        json.dumps(payload, ensure_ascii=False, indent=2),
+        json.dumps(export_cfg, ensure_ascii=False, indent=2),
         file_name="intentflow-config.json",
         mime="application/json",
+        use_container_width=True,
     )
+
+with st.container(border=True):
+    st.subheader("Aktif yapılandırma (canlı backend)")
+    st.json({k: v for k, v in cfg.items() if k != "defaults"})
 
 footer()

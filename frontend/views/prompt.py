@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import streamlit as st
-from frontend.common import footer, html, load_export, page_header, require_conversation, settings, tiles
-from frontend.formatting import latest_expanded, parse_prompt_sections, safe_html, short_hash
+from frontend.common import active_config, footer, html, load_export, page_header, require_conversation, tiles
+from frontend.formatting import dash, latest_expanded, parse_prompt_sections, safe_html, short_hash
 
 page_header("P04 · M05", "Prompt genişletme laboratuvarı")
 cid, _ = require_conversation()
-cfg = settings()
+cfg = active_config()
 export = load_export(cid)
 
 turn, expanded = latest_expanded(export)
@@ -25,12 +25,12 @@ else:
             break
     with st.container(border=True):
         st.caption("KISA SORGU")
-        st.text(user_query or "—")
+        st.text(dash(user_query))
 
     html("<div class='if-arrow'>↓ Dynamic Prompt Expansion ↓</div>")
 
     with st.container(border=True):
-        template_ver = expanded.get("template_version", "—")
+        template_ver = dash(expanded.get("template_version"))
         h_left, h_right = st.columns([3, 1.4], vertical_alignment="center")
         with h_left:
             st.subheader(f"Genişletilmiş prompt · {template_ver}")
@@ -44,7 +44,7 @@ else:
             )
         prompt_text = expanded.get("text", "")
         if mode == "Ham":
-            st.code(prompt_text, language=None, wrap_lines=True)
+            st.code(prompt_text or "-", language=None, wrap_lines=True)
         else:
             sections = parse_prompt_sections(prompt_text)
             c1, c2 = st.columns(2)
@@ -58,7 +58,7 @@ else:
                         "</div>"
                     )
         st.caption(
-            f"{expanded.get('token_count', '—')} token · "
+            f"{dash(expanded.get('token_count'))} token · "
             f"prompt {short_hash(expanded.get('prompt_hash', ''))} · "
             f"şablon {short_hash(expanded.get('template_hash', ''))}"
         )
@@ -66,9 +66,9 @@ else:
             st.switch_page("views/chat.py")
 
 tiles([
-    ("Token sınırı", cfg.MAX_PROMPT_TOKENS, "Yapılandırma"),
-    ("Token sayısı", expanded.get("token_count", "—") if expanded else "—", "Son genişletme"),
-    ("Şablon", expanded.get("template_version", "—") if expanded else "—", "M05"),
+    ("Token sınırı", cfg.get("MAX_PROMPT_TOKENS"), "Aktif yapılandırma"),
+    ("Token sayısı", expanded.get("token_count") if expanded else "-", "Son genişletme"),
+    ("Şablon", expanded.get("template_version") if expanded else "-", "M05"),
 ])
 
 footer()

@@ -1,5 +1,7 @@
 """Transactional end-to-end ACPQE-2B turn orchestration."""
 from dataclasses import asdict
+from datetime import datetime, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -11,20 +13,73 @@ from acpqe.contracts import (PipelineError, ContextSnapshot, CandidateQuery, obj
                              json_text)
 from acpqe.templates import REGISTRY, ANSWER, EXPAND
 from memory.database import Database, uid, now
-from llm.config import FoundationError
+from llm.config import FoundationError, Settings
 from llm.offline import blocked_attempts
+
+
+class ActiveSettings:
+    """Mutable-backed, Settings-compatible view of the active runtime configuration."""
+
+    def __init__(self, data: dict):
+        self._data = dict(data)
+        for key, value in self._data.items():
+            setattr(self, key, value)
+
+    @property
+    def config_hash(self) -> str:
+        return hashlib.sha256(
+            json.dumps(self._data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        ).hexdigest()
+
+    def model_path(self, project_root: Path) -> Path:
+        path = Settings._relative(self.MODEL_PATH, "models")
+        root = Path(project_root).resolve()
+        allowed = root / "models"
+        candidate = root / path
+        if allowed.exists() and allowed.resolve() != allowed:
+            raise FoundationError("MODEL_PATH_ESCAPE")
+        if not candidate.resolve().is_relative_to(allowed.resolve() if allowed.exists() else allowed):
+            raise FoundationError("MODEL_PATH_ESCAPE")
+        if any(p.is_symlink() for p in (candidate, *candidate.parents) if p == allowed or p.is_relative_to(allowed)):
+            raise FoundationError("MODEL_SYMLINK_FORBIDDEN")
+        if candidate.suffix.lower() != ".gguf":
+            raise FoundationError("INVALID_MODEL_EXTENSION")
+        return candidate.resolve()
 
 
 class Service:
     def __init__(self, db: Database, model, settings, root: Path | None = None):
         self.db, self.model, self.settings = db, model, settings
-        self.root = Path(root) if root is not None else None
+        self.root = Path(root).resolve() if root is not None else db.root
         self.lock = RLock()
-        self.config_id = settings.config_hash
+        self._defaults = {
+            **asdict(settings),
+            "intent_threshold": 0.6,
+            "min_observations": 3,
+            "smoothing": 4,
+            "ranking_weights": {
+                "relevance": 30,
+                "intent_affinity": 25,
+                "learned": 35,
+                "novelty": 10,
+            },
+        }
+        self.runtime_cfg = json.loads(json.dumps(self._defaults))
         with self.db.transaction(write=True) as c:
-            config = asdict(settings)
+            row = c.execute(
+                "SELECT redacted_payload FROM audit_logs WHERE event_type='runtime_config_updated' ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if row:
+                try:
+                    saved = json.loads(row[0])
+                    if isinstance(saved, dict):
+                        self.runtime_cfg = self._merge_validated(self.runtime_cfg, saved)
+                except (ValueError, PipelineError):
+                    pass
+            active = self._active_settings()
+            self.config_id = active.config_hash
             c.execute("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)",
-                      (self.config_id, self.config_id, json_text(config)))
+                      (self.config_id, self.config_id, json_text(self.runtime_cfg)))
             for version, value in REGISTRY:
                 body = value if isinstance(value, str) else json_text(value)
                 c.execute("INSERT OR IGNORE INTO prompt_templates VALUES(?,?,?,?)",
@@ -32,6 +87,66 @@ class Service:
                 row = c.execute("SELECT hash FROM prompt_templates WHERE version=?", (version,)).fetchone()
                 if row[0] != digest(body):
                     raise PipelineError("TEMPLATE_VERSION_CONFLICT")
+
+    def _active_settings(self) -> ActiveSettings:
+        return ActiveSettings(self.runtime_cfg)
+
+    def _merge_validated(self, base: dict, patch: dict) -> dict:
+        merged = json.loads(json.dumps(base))
+        allowed = {
+            "MODEL_PATH", "TEMPERATURE", "TOP_P", "SEED", "N_CTX", "N_THREADS",
+            "N_GPU_LAYERS", "MAX_CONTEXT_TOKENS", "MAX_RESPONSE_TOKENS",
+            "MAX_PROMPT_TOKENS", "MAX_SUGGESTION_TOKENS", "MAX_INPUT_CHARS",
+            "intent_threshold", "min_observations", "smoothing", "ranking_weights",
+        }
+        for key, value in patch.items():
+            if key not in allowed or value is None:
+                continue
+            merged[key] = value
+        try:
+            Settings._relative(merged["MODEL_PATH"], "models")
+        except FoundationError:
+            raise PipelineError("INVALID_MODEL_PATH") from None
+        if not str(merged["MODEL_PATH"]).lower().endswith(".gguf"):
+            raise PipelineError("INVALID_MODEL_EXTENSION")
+        for key in ("N_CTX", "N_THREADS", "MAX_CONTEXT_TOKENS", "MAX_RESPONSE_TOKENS",
+                    "MAX_PROMPT_TOKENS", "MAX_SUGGESTION_TOKENS", "MAX_INPUT_CHARS",
+                    "min_observations", "smoothing"):
+            v = merged[key]
+            if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+                raise PipelineError("INVALID_POSITIVE_INTEGER")
+        if not (256 <= merged["N_CTX"] <= 32768 and 1 <= merged["N_THREADS"] <= 64):
+            raise PipelineError("INVALID_RUNTIME_LIMIT")
+        if (merged["MAX_CONTEXT_TOKENS"] + merged["MAX_RESPONSE_TOKENS"] > merged["N_CTX"] or
+                merged["MAX_PROMPT_TOKENS"] > merged["MAX_CONTEXT_TOKENS"] or
+                merged["MAX_SUGGESTION_TOKENS"] > merged["MAX_RESPONSE_TOKENS"]):
+            raise PipelineError("INVALID_TOKEN_BUDGET")
+        ngl = merged["N_GPU_LAYERS"]
+        if isinstance(ngl, bool) or not isinstance(ngl, int) or not (-1 <= ngl <= 256):
+            raise PipelineError("INVALID_GPU_LAYERS")
+        seed = merged["SEED"]
+        if isinstance(seed, bool) or not isinstance(seed, int) or not (0 <= seed < 2**31):
+            raise PipelineError("INVALID_SEED")
+        for key, lo, hi in (("TEMPERATURE", 0.0, 2.0), ("TOP_P", 0.05, 1.0), ("intent_threshold", 0.0, 1.0)):
+            val = merged[key]
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or not (lo <= float(val) <= hi):
+                raise PipelineError("INVALID_SAMPLING")
+            merged[key] = float(val)
+        if not (1 <= merged["min_observations"] <= 20 and 1 <= merged["smoothing"] <= 20):
+            raise PipelineError("INVALID_LEARNING_PARAMS")
+        rw = merged.get("ranking_weights")
+        if not isinstance(rw, dict):
+            raise PipelineError("INVALID_RANKING_WEIGHTS")
+        clean_rw = {}
+        for rk in ("relevance", "intent_affinity", "learned", "novelty"):
+            val = rw.get(rk, 0)
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val < 0:
+                raise PipelineError("INVALID_RANKING_WEIGHTS")
+            clean_rw[rk] = float(val)
+        if sum(clean_rw.values()) <= 0:
+            raise PipelineError("INVALID_RANKING_WEIGHTS")
+        merged["ranking_weights"] = clean_rw
+        return merged
 
     def create(self, consent):
         with self.lock, self.db.transaction(write=True) as c:
@@ -89,7 +204,8 @@ class Service:
             raise PipelineError("INCOMPLETE_HISTORY")
         while history and history[0]["role"] != "user":
             history.pop(0)
-        while history and sum(len(r["content"]) for r in history) + len(query) + len(ANSWER[1]) > self.settings.MAX_INPUT_CHARS:
+        active = self._active_settings()
+        while history and sum(len(r["content"]) for r in history) + len(query) + len(ANSWER[1]) > active.MAX_INPUT_CHARS:
             del history[:2]
         return [{"role": "system", "content": ANSWER[1]}, *history, {"role": "user", "content": query}]
 
@@ -125,9 +241,10 @@ class Service:
         return learning.summarize(rows)
 
     def turn(self, cid, key, query=None, suggestion_id=None):
+        active = self._active_settings()
         if (query is None) == (suggestion_id is None):
             raise PipelineError("EXACTLY_ONE_TURN_INPUT_REQUIRED")
-        if query is not None and (not isinstance(query,str) or not query.strip() or len(query) > self.settings.MAX_INPUT_CHARS):
+        if query is not None and (not isinstance(query,str) or not query.strip() or len(query) > active.MAX_INPUT_CHARS):
             raise PipelineError("INVALID_USER_MESSAGE")
         request_hash = digest(json_text({"query":query,"suggestion_id":suggestion_id}))
         with self.lock, self.db.transaction(write=True) as c:
@@ -146,7 +263,7 @@ class Service:
                 if not latest or previous["turn_id"] != latest["id"] or latest["status"] != "complete":
                     raise PipelineError("STALE_SUGGESTION")
                 snap = ContextSnapshot(**json.loads(previous["snapshot"]))
-                expanded = expansion.expand(selected, snap, self.model, self.settings)
+                expanded = expansion.expand(selected, snap, self.model, active)
                 query = selected.label
                 prompt = [{"role":"system","content":ANSWER[1]},{"role":"user","content":expanded.text}]
             else:
@@ -185,16 +302,21 @@ class Service:
             # Save answer and successful analysis traces even when no valid triple is produced.
             # Candidate rows/ranks/impressions commit together or not at all.
             try:
-                snap = context.build_context(self.db.history(c,cid,20), self.model,self.settings,self._stats(c,cid,convo))
+                snap = context.build_context(self.db.history(c,cid,20), self.model,active,self._stats(c,cid,convo))
                 snap_id = uid()
                 c.execute("INSERT INTO context_snapshots VALUES(?,?,?,?,?,?,?)",
                           (snap_id,tid,assistant_id,snap.schema_version,json_text(obj(snap)),snap.input_hash,snap.token_count))
-                intent = intents.predict(snap,run)
+                intent = intents.predict(snap,run,threshold=self.runtime_cfg["intent_threshold"])
                 pred_id = uid()
                 c.execute("INSERT INTO intent_predictions VALUES(?,?,?,?)",
                           (pred_id,snap_id,intent.schema_version,json_text(obj(intent))))
-                proposals = candidates.generate(snap,intent,self.model,self.settings,run)
-                ranked = ranking.rank(proposals,snap,intent,self._stats(c,cid,convo))
+                proposals = candidates.generate(snap,intent,self.model,active,run)
+                ranked = ranking.rank(
+                    proposals,snap,intent,self._stats(c,cid,convo),
+                    weights=self.runtime_cfg["ranking_weights"],
+                    min_observations=self.runtime_cfg["min_observations"],
+                    smoothing=self.runtime_cfg["smoothing"],
+                )
                 c.execute("SAVEPOINT save_candidates")
                 try:
                     for card in ranked:
@@ -265,6 +387,75 @@ class Service:
             c.close()
         return {"deleted":True}
 
+    def list_local_models(self):
+        models_dir = self.root / "models"
+        if not models_dir.is_dir() or models_dir.is_symlink():
+            return []
+        active_rel = self.runtime_cfg["MODEL_PATH"]
+        items = []
+        for path in sorted(models_dir.rglob("*.gguf")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            try:
+                resolved = path.resolve()
+                if not resolved.is_relative_to(models_dir.resolve()):
+                    continue
+                rel = "models/" + resolved.relative_to(models_dir.resolve()).as_posix()
+                st_info = resolved.stat()
+            except OSError:
+                continue
+            items.append({
+                "name": path.stem,
+                "path": rel,
+                "size_bytes": st_info.st_size,
+                "modified_at": datetime.fromtimestamp(st_info.st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
+                "active": rel == active_rel,
+            })
+        return items
+
+    def get_config(self):
+        with self.lock:
+            active = self._active_settings()
+            is_loaded = bool(getattr(self.model, "is_loaded", True))
+            load_error = getattr(self.model, "load_error", None)
+            return {
+                **self.runtime_cfg,
+                "backend": "CPU" if self.runtime_cfg["N_GPU_LAYERS"] == 0 else "CUDA",
+                "config_hash": active.config_hash,
+                "model_loaded": is_loaded,
+                "model_error": load_error,
+                "defaults": json.loads(json.dumps(self._defaults)),
+            }
+
+    def update_config(self, patch: dict):
+        with self.lock:
+            before = dict(self.runtime_cfg)
+            updated = self._merge_validated(self.runtime_cfg, patch)
+            active = ActiveSettings(updated)
+            with self.db.transaction(write=True) as c:
+                c.execute("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)",
+                          (active.config_hash, active.config_hash, json_text(updated)))
+                self.db.audit(c, uid(), "runtime_config_updated", updated)
+            self.runtime_cfg = updated
+            self.config_id = active.config_hash
+            reload_keys = ("MODEL_PATH", "N_CTX", "N_THREADS", "N_GPU_LAYERS", "SEED")
+            needs_reload = any(before.get(k) != updated.get(k) for k in reload_keys) or not bool(getattr(self.model, "is_loaded", True))
+            model_reloaded = False
+            reload_error = None
+            if hasattr(self.model, "settings"):
+                self.model.settings = active
+            if needs_reload and hasattr(self.model, "reload"):
+                try:
+                    self.model.reload(active, strict_manifest=False)
+                    model_reloaded = True
+                except FoundationError as exc:
+                    reload_error = str(exc)
+            return {
+                "config": self.get_config(),
+                "model_reloaded": model_reloaded,
+                "reload_error": reload_error,
+            }
+
     def runtime_stats(self):
         with self.db.transaction() as c:
             conversation_count = c.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
@@ -299,10 +490,11 @@ class Service:
             idx = max(0, min(len(latencies) - 1, math.ceil(0.95 * len(latencies)) - 1))
             p95_latency = round(latencies[idx], 3)
         avg_tps = round(sum(tps_values) / len(tps_values), 3) if tps_values else None
-        model_file = (self.root / self.settings.MODEL_PATH) if self.root else Path(self.settings.MODEL_PATH)
+        model_file = self.root / self.runtime_cfg["MODEL_PATH"]
         model_exists = model_file.is_file()
         model_bytes = model_file.stat().st_size if model_exists else None
         load_metrics = dict(getattr(self.model, "load_metrics", None) or {})
+        norm_weights = ranking.normalize_weights(self.runtime_cfg["ranking_weights"])
         return {
             "conversation_count": conversation_count,
             "turn_count": turn_count,
@@ -312,10 +504,16 @@ class Service:
             "peak_rss_bytes": peak_rss,
             "peak_vram_bytes": peak_vram,
             "load_metrics": load_metrics,
+            "model_loaded": bool(getattr(self.model, "is_loaded", True)),
+            "model_error": getattr(self.model, "load_error", None),
+            "active_model_path": self.runtime_cfg["MODEL_PATH"],
             "model_file_exists": model_exists,
             "model_file_bytes": model_bytes,
             "blocked_network_attempts": blocked_attempts(),
             "ranking_version": "rank.v1",
-            "ranking_weights": dict(ranking.WEIGHTS),
-            "minimum_observations": 3,
+            "ranking_weights": norm_weights,
+            "raw_ranking_weights": dict(self.runtime_cfg["ranking_weights"]),
+            "minimum_observations": self.runtime_cfg["min_observations"],
+            "smoothing": self.runtime_cfg["smoothing"],
+            "intent_threshold": self.runtime_cfg["intent_threshold"],
         }

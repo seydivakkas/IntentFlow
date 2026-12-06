@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 from backend.client import LocalAPIError
-from frontend.common import api, html, init_state, settings
+from frontend.common import api, html, init_state
 from frontend.formatting import backend_mode, model_display_name, safe_html
 from frontend.theme import theme_css
 
@@ -15,17 +15,18 @@ st.set_page_config(
 init_state()
 html(theme_css(st.session_state.theme_pref))
 
-cfg = settings()
 client = api()
 
 api_ok = True
 api_error = ""
 health = None
+live_config: dict = {}
 conversations: list[dict] = []
 data = None
 
 try:
     health = client.call("GET", "/v1/health")
+    live_config = client.call("GET", "/v1/config")
     conversations = client.call("GET", "/v1/conversations")
 except LocalAPIError as exc:
     api_ok = False
@@ -46,6 +47,7 @@ st.session_state["view"] = {
     "api_ok": api_ok,
     "api_error": api_error,
     "health": health,
+    "config": live_config,
     "conversations": conversations,
     "cid": st.session_state.cid,
     "data": data,
@@ -86,14 +88,14 @@ with st.sidebar:
         if pg.url_path == page.url_path:
             html(f"<div class='if-nav active'><span>{safe_html(label)}</span><span class='if-nav-code'>{code}</span></div>")
         else:
-            st.page_link(page, label=f"{label}  ({code})")
+            st.page_link(page, label=f"{label} ({code})")
 
     html("<div class='if-section'>System</div>")
     for code, label, page in SYSTEM_PAGES:
         if pg.url_path == page.url_path:
             html(f"<div class='if-nav active'><span>{safe_html(label)}</span><span class='if-nav-code'>{code}</span></div>")
         else:
-            st.page_link(page, label=f"{label}  ({code})")
+            st.page_link(page, label=f"{label} ({code})")
 
     if choices:
         conv_map = {c["id"]: c for c in conversations}
@@ -114,18 +116,20 @@ with st.sidebar:
             st.session_state.cid = chosen
             st.rerun()
 
-    m_name = model_display_name(cfg, health)
-    runtime = (health or {}).get("runtime") or {}
-    if api_ok:
-        status_label = f"Hazır · {runtime.get('conversation_count', len(conversations))} konuşma"
+    m_name = model_display_name(live_config, health) if api_ok else "-"
+    mode_lbl = backend_mode(live_config) if api_ok else "-"
+    if not api_ok:
+        status_label = "API erişilemiyor"
+    elif live_config.get("model_loaded"):
+        status_label = "Yüklü ve hazır"
     else:
-        status_label = "Erişilemiyor"
+        status_label = str(live_config.get("model_error") or "Model yüklü değil")
     html(
         "<div class='if-panel'><small>SEÇİLİ PROFİL</small>"
         f"<h3>{safe_html(m_name)}</h3>"
-        f"<small>{safe_html(backend_mode(cfg))} · GGUF · {safe_html(status_label)}</small></div>"
+        f"<small>{safe_html(mode_lbl)} · {safe_html(status_label)}</small></div>"
     )
-    st.page_link(SYSTEM_PAGES[1][2], label="Model ayrıntıları")
+    st.page_link(SYSTEM_PAGES[1][2], label="Model yöneticisine git")
     st.caption("Python · FastAPI · SQLite · Streamlit")
 
 pg.run()

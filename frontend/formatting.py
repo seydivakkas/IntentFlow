@@ -49,40 +49,67 @@ def safe_html(text: object) -> str:
     return "".join(_HTML_SAFE_MAP.get(ch, ch) for ch in raw)
 
 
+def dash(value: object) -> str:
+    """Return '-' when empty/None so no placeholder text or fake data is shown."""
+    if value is None:
+        return "-"
+    text = str(value).strip()
+    return text if text else "-"
+
+
 def backend_mode(settings) -> str:
-    return "CPU" if getattr(settings, "N_GPU_LAYERS", 0) == 0 else "CUDA"
+    if isinstance(settings, dict):
+        if "backend" in settings and settings["backend"]:
+            return str(settings["backend"])
+        ngl = settings.get("N_GPU_LAYERS")
+        if ngl is None:
+            return "-"
+        return "CPU" if ngl == 0 else "CUDA"
+    ngl = getattr(settings, "N_GPU_LAYERS", None)
+    if ngl is None:
+        return "-"
+    return "CPU" if ngl == 0 else "CUDA"
 
 
 def model_display_name(settings, health: dict | None = None) -> str:
-    model_path = getattr(settings, "MODEL_PATH", "") or ""
+    if isinstance(settings, dict):
+        model_path = settings.get("MODEL_PATH") or ""
+        model_ver = settings.get("MODEL_VERSION") or ""
+    else:
+        model_path = getattr(settings, "MODEL_PATH", "") or ""
+        model_ver = getattr(settings, "MODEL_VERSION", "") or ""
     stem = Path(model_path).stem if model_path else ""
     if stem:
         return stem
     if health and health.get("model"):
         return str(health["model"])
-    return str(getattr(settings, "MODEL_VERSION", "local-model"))
+    return dash(model_ver)
 
 
 def format_bytes(byte_count) -> str:
     if byte_count is None:
-        return "—"
+        return "-"
     if byte_count >= 1073741824:
         return f"{byte_count / 1073741824:.2f} GiB"
     return f"{byte_count / 1048576:.1f} MiB"
 
 
 def intent_label(key: str) -> str:
+    if not key:
+        return "-"
     return LABELS.get(key, key)
 
 
 def mib(byte_count) -> str:
     if byte_count is None:
-        return "—"
+        return "-"
     return f"{byte_count / 1048576:.0f} MiB"
 
 
 def short_hash(value: object, n: int = 12) -> str:
-    text = str(value if value is not None else "")
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return "-"
     return text[:n] if len(text) > n else text
 
 

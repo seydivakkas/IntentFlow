@@ -27,7 +27,7 @@ def heuristic(snapshot):
                         {"keyword_hits": hits, "fallback": True}, "heuristic")
 
 
-def predict(snapshot, run):
+def predict(snapshot, run, threshold=0.6):
     base = heuristic(snapshot)
     try:
         raw = run("intent", [{"role": "system", "content": fill_labels(INTENT[1], INTENTS)},
@@ -40,10 +40,11 @@ def predict(snapshot, run):
         c = value["confidence"]
         if value["current"] not in INTENTS or value["next_intent"] not in INTENTS or type(c) not in (int, float) or not math.isfinite(c) or not 0 <= c <= 1:
             raise ValueError("value")
-        if c < 0.6:
+        thr = max(0.0, min(1.0, float(threshold)))
+        if c < thr:
             return base
         return IntentResult(value["current"], value["next_intent"], float(c),
-                            {"keyword_hits": base.features["keyword_hits"], "threshold": 0.6,
+                            {"keyword_hits": base.features["keyword_hits"], "threshold": thr,
                              "score_is_calibrated_probability": False}, "local_qwen")
     except (ValueError, TypeError, PipelineError):
         return base

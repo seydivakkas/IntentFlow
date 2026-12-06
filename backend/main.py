@@ -43,6 +43,32 @@ class Learning(Strict):
     consent: bool | None = None
 
 
+class RankingWeightsPatch(Strict):
+    relevance: float = Field(ge=0)
+    intent_affinity: float = Field(ge=0)
+    learned: float = Field(ge=0)
+    novelty: float = Field(ge=0)
+
+
+class ConfigPatch(Strict):
+    MODEL_PATH: str | None = None
+    TEMPERATURE: float | None = Field(default=None, ge=0, le=2)
+    TOP_P: float | None = Field(default=None, ge=0.05, le=1)
+    SEED: int | None = Field(default=None, ge=0, le=2147483647)
+    N_CTX: int | None = Field(default=None, ge=256, le=32768)
+    N_THREADS: int | None = Field(default=None, ge=1, le=64)
+    N_GPU_LAYERS: int | None = Field(default=None, ge=-1, le=256)
+    MAX_CONTEXT_TOKENS: int | None = Field(default=None, ge=1)
+    MAX_RESPONSE_TOKENS: int | None = Field(default=None, ge=1)
+    MAX_PROMPT_TOKENS: int | None = Field(default=None, ge=1)
+    MAX_SUGGESTION_TOKENS: int | None = Field(default=None, ge=1)
+    MAX_INPUT_CHARS: int | None = Field(default=None, ge=1)
+    intent_threshold: float | None = Field(default=None, ge=0, le=1)
+    min_observations: int | None = Field(default=None, ge=1, le=20)
+    smoothing: int | None = Field(default=None, ge=1, le=20)
+    ranking_weights: RankingWeightsPatch | None = None
+
+
 def error(code,status,request):
     return JSONResponse(status_code=status,content={"error_code":code,"message":code,
         "correlation_id":getattr(request.state,"correlation_id",uuid4().hex),
@@ -56,9 +82,21 @@ def create_app(config_path: Path):
     @asynccontextmanager
     async def lifespan(app):
         install_guard()
-        with LocalModel(settings,root) as model:
-            app.state.service = Service(Database(root,settings),model,settings,root=root)
+        model = LocalModel(settings, root)
+        db = Database(root, settings)
+        svc = Service(db, model, settings, root=root)
+        active = svc._active_settings()
+        model.settings = active
+        try:
+            strict = active.MODEL_PATH == settings.MODEL_PATH
+            model.load(strict_manifest=strict)
+        except FoundationError as exc:
+            model.load_error = str(exc)
+        app.state.service = svc
+        try:
             yield
+        finally:
+            model.close()
 
     app = FastAPI(title="ACPQE-2B",version="0.1.0",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
     allowed_host = f"127.0.0.1:{settings.BIND_PORT}"
@@ -72,7 +110,7 @@ def create_app(config_path: Path):
             request.headers.get("origin") not in (None,"http://"+allowed_host)):
             return error("LOCAL_CLIENT_REQUIRED",403,request)
         length=request.headers.get("content-length")
-        if request.method in ("POST","DELETE") and (length is None and request.method=="POST" or
+        if request.method in ("POST","PUT","DELETE") and (length is None and request.method in ("POST","PUT") or
             length is not None and (not length.isdigit() or int(length)>262144)):
             return error("INVALID_REQUEST_SIZE",413,request)
         response=await call_next(request)
@@ -104,9 +142,22 @@ def create_app(config_path: Path):
 
     @app.get("/v1/health")
     def health():
-        return {"status":"ready","system":"ACPQE-2B","model":settings.MODEL_VERSION,
-                "config_hash":settings.config_hash,"real_acceptance":"pending_local_evidence",
+        cfg_view = app.state.service.get_config()
+        return {"status":"ready","system":"ACPQE-2B","model":cfg_view["MODEL_VERSION"],
+                "config_hash":cfg_view["config_hash"],"real_acceptance":"pending_local_evidence",
                 "runtime":app.state.service.runtime_stats()}
+
+    @app.get("/v1/models")
+    def local_models():
+        return app.state.service.list_local_models()
+
+    @app.get("/v1/config")
+    def get_config():
+        return app.state.service.get_config()
+
+    @app.put("/v1/config")
+    def put_config(body:ConfigPatch):
+        return app.state.service.update_config(body.model_dump(exclude_none=True))
 
     @app.get("/v1/conversations")
     def conversations():
