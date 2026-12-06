@@ -12,6 +12,7 @@ from frontend.common import (
     load_export,
     page_header,
     pill,
+    render_pending_banner,
     sparkbar_html,
     submit,
     view,
@@ -562,6 +563,8 @@ with main_col:
 if insp_col is not None:
     with insp_col:
         _render_inspector(cid, latest)
+
+render_pending_banner("btm")
 
 query = st.chat_input(f"{m_name} modeline sorun...", disabled=busy)
 if query:

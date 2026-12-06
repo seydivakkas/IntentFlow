@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 from backend.client import LocalAPIError
-from frontend.common import api, html, init_state
+from frontend.common import api, html, init_state, reconcile_pending
 from frontend.formatting import backend_mode, model_display_name, safe_html
 from frontend.theme import theme_css
 
@@ -39,6 +39,7 @@ if st.session_state.cid not in choices:
 if api_ok and st.session_state.cid is not None:
     try:
         data = client.call("GET", f"/v1/conversations/{st.session_state.cid}")
+        reconcile_pending(data)
     except LocalAPIError as exc:
         api_ok = False
         api_error = str(exc)

@@ -97,6 +97,7 @@ _RULES = (
     ".stButton>button:hover,.stDownloadButton>button:hover,[data-testid='stPopover']>div>button:hover{border-color:var(--if-accent);color:var(--if-text);background:var(--if-panelhover)}"
     ".stButton>button[kind='primary'],.stDownloadButton>button[kind='primary']{background:var(--if-accent);border:1px solid var(--if-accent);color:var(--if-primary)}"
     ".stButton>button[kind='primary'] p,.stDownloadButton>button[kind='primary'] p{color:var(--if-primary)}"
+    ".stButton>button:disabled,[data-testid='stButtonGroup'] button:disabled,[data-testid='stChatInput'] textarea:disabled{opacity:.42 !important;cursor:not-allowed !important}"
     "[data-baseweb='input']>div,[data-baseweb='select']>div,textarea,input{background:var(--if-field);border-color:var(--if-border);color:var(--if-text);border-radius:8px}"
     "[data-testid='stChatInput'],[data-testid='stChatInput']>div,[data-testid='stChatInput'] [data-baseweb='textarea'],[data-testid='stChatInput'] textarea{background:var(--if-field) !important;color:var(--if-text) !important;border-color:var(--if-borderstrong) !important;border-radius:12px}"
     "[data-testid='stChatInput'] textarea::placeholder{color:var(--if-muted) !important}"

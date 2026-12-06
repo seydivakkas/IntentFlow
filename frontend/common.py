@@ -38,6 +38,7 @@ def init_state() -> None:
     st.session_state.setdefault("act_nonce", 0)
     st.session_state.setdefault("last_consent", False)
     st.session_state.setdefault("toast_msg", None)
+    st.session_state.setdefault("last_error", None)
 
 
 def html(markup: str) -> None:
@@ -54,13 +55,48 @@ def active_config() -> dict:
     return view().get("config") or {}
 
 
+def reconcile_pending(data: dict | None) -> None:
+    """Auto-clear a stale pending lock if the backend already finished the turn or conversation changed."""
+    pending = st.session_state.get("pending")
+    if not pending:
+        return
+    if pending.get("cid") and pending.get("cid") != st.session_state.get("cid"):
+        st.session_state.pending = None
+        return
+    latest_tid = ((data or {}).get("latest") or {}).get("turn_id")
+    if latest_tid and latest_tid != pending.get("before_turn_id"):
+        st.session_state.pending = None
+
+
 def submit(method: str, path: str, body=None, after_page: str | None = None, toast: str | None = None) -> None:
+    st.session_state.last_error = None
+    is_idempotent_turn = isinstance(body, dict) and "request_key" in body
+    if not is_idempotent_turn:
+        try:
+            m_name = model_display_name(active_config() or settings(), view().get("health"))
+            with st.spinner(f"Yerel model ({m_name}) çalışıyor..."):
+                api().call(method, path, body)
+            if toast:
+                st.session_state.toast_msg = toast
+            if after_page:
+                st.switch_page(after_page)
+            else:
+                st.rerun()
+        except LocalAPIError as exc:
+            st.session_state.last_error = str(exc)
+            st.toast(f"İşlem tamamlanamadı: {exc}")
+            st.rerun()
+        return
+
+    latest_tid = ((view().get("data") or {}).get("latest") or {}).get("turn_id")
     st.session_state.pending = {
         "method": method,
         "path": path,
         "body": body,
         "after_page": after_page,
         "toast": toast,
+        "cid": st.session_state.get("cid"),
+        "before_turn_id": latest_tid,
     }
     send_pending()
 
@@ -76,6 +112,7 @@ def send_pending() -> None:
         after_page = pending.get("after_page")
         toast = pending.get("toast")
         st.session_state.pending = None
+        st.session_state.last_error = None
         if toast:
             st.session_state.toast_msg = toast
         if after_page:
@@ -83,7 +120,26 @@ def send_pending() -> None:
         else:
             st.rerun()
     except LocalAPIError as exc:
-        st.error(str(exc))
+        # Clear lock immediately on definitive 4xx rejections so the UI never freezes.
+        if exc.status_code is not None and 400 <= exc.status_code < 500:
+            st.session_state.pending = None
+        st.session_state.last_error = str(exc)
+        st.error(f"İstek hatası: {exc}")
+
+
+def render_pending_banner(key_prefix: str = "hdr") -> None:
+    if st.session_state.get("pending") is None:
+        return
+    st.warning(
+        "Önceki isteğin sonucu kesinleşmedi. Aynı istek kimliğiyle yeniden dene veya kilidi açıp devam et."
+    )
+    c1, c2 = st.columns(2)
+    if c1.button("Bekleyen isteği yeniden dene", key=f"{key_prefix}_retry_pending", use_container_width=True):
+        send_pending()
+    if c2.button("Kilidi aç ve devam et", key=f"{key_prefix}_drop_pending", type="primary", use_container_width=True):
+        st.session_state.pending = None
+        st.session_state.last_error = None
+        st.rerun()
 
 
 def load_export(cid: str) -> dict | None:
@@ -140,16 +196,11 @@ def page_header(code: str, title: str) -> None:
     if toast_msg:
         st.session_state.toast_msg = None
         st.toast(toast_msg)
-    if st.session_state.pending is not None:
-        st.warning(
-            "Önceki isteğin sonucu kesinleşmedi. Aynı istek kimliğiyle yeniden dene veya konuşmayı yenile."
-        )
-        c1, c2 = st.columns(2)
-        if c1.button("Bekleyen isteği yeniden dene"):
-            send_pending()
-        if c2.button("Bekleyen isteği bırak ve yenile"):
-            st.session_state.pending = None
-            st.rerun()
+    last_err = st.session_state.get("last_error")
+    if last_err and st.session_state.pending is None:
+        st.session_state.last_error = None
+        st.error(f"İşlem hatası: {last_err}")
+    render_pending_banner("hdr")
 
 
 def intent_badge(key: str) -> None:

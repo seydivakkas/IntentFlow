@@ -4,7 +4,9 @@ import json
 
 
 class LocalAPIError(RuntimeError):
-    pass
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class Client:
@@ -27,9 +29,9 @@ class Client:
                 raise LocalAPIError("LOCAL_RESPONSE_TOO_LARGE")
             value=json.loads(payload)
             if response.status>=400:
-                raise LocalAPIError(value.get("error_code","LOCAL_API_ERROR"))
+                raise LocalAPIError(value.get("error_code","LOCAL_API_ERROR"), status_code=response.status)
             if response.status<200 or response.status>=300:
-                raise LocalAPIError("LOCAL_API_STATUS_INVALID")
+                raise LocalAPIError("LOCAL_API_STATUS_INVALID", status_code=response.status)
             return value
         except (OSError,http.client.HTTPException,ValueError):
             raise LocalAPIError("LOCAL_API_UNAVAILABLE") from None
