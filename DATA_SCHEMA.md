@@ -18,3 +18,6 @@ F02'de versioned migration ve Pydantic sözleşmeleri uygulanır. Her kritik kay
 | config_snapshots | id, hash, redacted_config |
  
 F02: indeksler, FK silme politikası, transaction, rollback ve şema testleri. F08: ranking istatistiklerini izinli olaylardan yeniden hesapla veya audit ile materialize et; reset geri alınabilir olmalı. Kullanıcı silme/export ve audit minimizasyonu birlikte tasarlanır; tombstone içeriği saklamak için bahane değildir. Veri veya log commit edilmez.
+
+## F02–F08 implementasyonu
+Gerçek şema: `memory/migrations/001.sql`. turns idempotency/correlation kökü, model run ve adaylar FK ile bağlı. Version/checksum, WAL, foreign_keys, secure_delete, parametreli SQL. Öğrenme conversation/consent/epoch bazlıdır. Windows ACL, backup/restore, disk bütçesi ve migration recovery PC kabulünde doğrulanmalıdır.

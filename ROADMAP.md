@@ -1,6 +1,6 @@
 # IntentFlow — F00–F12 Yol Haritası
 
-CONSTRAINTS.md bağlayıcıdır. Fazlar sıralı ilerler; önceki fazın kabulü ve merge doğrulanmadan sonraki faz implementasyonuna geçilmez. Her faz bir veya birden fazla küçük PR olabilir; GitHub PR numarası önceden atanmaz.
+CONSTRAINTS.md bağlayıcıdır. Fazlar implementasyon açısından sıralı ilerler; ADR 0004 ile gerçek cihaz kabulü toplu PC testine ertelendi. Önceki fazın kaynak sözleşmesi üzerine kod yazılabilir, fakat bağımlı fazların gerçek kabulü ve release ancak doğrulanmış kanıtla sıralı kapatılır. Her faz bir veya birden fazla küçük PR olabilir; GitHub PR numarası önceden atanmaz.
 
 | Faz | Başlık | Beklenen iş |
 |---|---|---|
