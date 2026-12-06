@@ -23,7 +23,7 @@
 - https://llama-cpp-python.readthedocs.io/en/latest/api-reference/ (API, sürüme özel native ABI testi yerine geçmez)
 
 ## Gerçek test kapsamı
-Linux CPython 3.13.5, GitHub git clone DNS başarısız; kaynak aktarımı ile stdlib-only llm/offline.py, llm/acceptance.py, tests/test_f01_audit.py izole kopyası (boş package init, gerçek runtime import edilmedi). Komut: python -m unittest discover -s tests -v. 5 test, 5 PASS. Yerel Git blob SHA: offline 5fcf33b98dd6fe10244a2f22cc783dbfa8cc9bc6; acceptance cdf13e4ee5220c6be45fa7d684bf9efb7c591853; test 6520948e702763ce086b77c5e65787a57f8f8a62. Gerçek model/runtime/Windows/CUDA/OS-native trafik/performans testi yok. Tam repo testi bu kayıtla geçmiş sayılmaz.
+Linux CPython 3.13.5. Git clone DNS başarısız; GitHub connector üzerinden 9 Python modülü, iki test dosyası ve config.example.json yerel ortama birebir aktarıldı. 12/12 Git blob SHA eşleşti. `python -m compileall -q llm tests` PASS. `python -m unittest discover -s tests -v`: 11/11 PASS (6 mevcut + 5 yeni), 1.501 s. `python -m llm.smoke --config config.example.json --runs 1`: MODEL_FILE_MISSING, exit 1 (beklenen negatif test). Ek doğrudan kontroller: 6 Windows path varyantı, 64 KiB config sınırı, symlink escape ve gerçek CPU RSS örnekleyicisi başarılı. CPU RSS örnekleyici testi inference değildir. Gerçek GGUF, llama_cpp, Windows/CUDA, native trafik ve gerçek performans testleri NOT RUN.
 
 ## Açık kabul riskleri
 Platform wheel ve build-time transitive lock/hash seti üretilmedi; PyPI sdist hash tek başına yeterli değil. CPU/GPU native yükleme, gerçek tokenizer ve hibrit recurrent context state, repeatability, peak memory ve OS düzeyinde dış trafik testleri bekliyor. Python audit katmanı native sandbox değildir. F01.10 kabul edilmeden F02 açılmaz.
