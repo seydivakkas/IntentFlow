@@ -20,4 +20,4 @@ F00: PR #2 merge doğrulandı (3e65a89e7df152c065e068e64954eae404eca1f3). Kullan
 
 F01 yerel gerçek model smoke, runtime kurulumu, OS network evidence ve performans ölçümleri çalıştırılmadı. F02'ye geçilmez. Model ve kullanıcı verisi depoya eklenmez.
 
-Teknik denetim: docs/F01-AUDIT.md. Tam repo/gerçek cihaz kabulü geçmedi; F02 bloke.
+Teknik denetim: docs/F01-AUDIT.md. 11/11 yerel altyapı testi geçti (12 kaynak/config/test blob eşleşmesi); gerçek cihaz kabulü yapılmadı; F02 bloke.
