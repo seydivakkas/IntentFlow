@@ -1,21 +1,21 @@
 # Proje Durumu
 
-F00: PR #2 merge doğrulandı (3e65a89e7df152c065e068e64954eae404eca1f3). Kullanıcı F01 başlatma talebiyle ilerleniyor. Kapsamın açık ADR yorumları saklıdır.
+F00: PR #2 merge edildi. PR #3/#4/#5 merged görünüyordu; main a90f8f0 ağacında #4/#5 içerikleri eksikti. 485919f commit'i ile #5 ağacı geri taşındı. ADR 0004: kullanıcı bütün fazların kaynak kodunu önce, gerçek cihaz kabulünü kendi PC'sinde sonra istedi. CONSTRAINTS.md değişmedi.
 
-| Faz | Durum | Kanıt |
+| Faz | Implementasyon | Gerçek kabul |
 |---|---|---|
-| F00 | Merge edildi | [PR #2](https://github.com/seydivakkas/IntentFlow/pull/2) |
-| F01 | Implementasyon önerildi; gerçek kabul bekliyor | docs/F01-LOCAL-RUN.md, model-manifest.json |
-| F02 | Başlanmadı | Henüz kabul kaydı yok |
-| F03 | Başlanmadı | Henüz kabul kaydı yok |
-| F04 | Başlanmadı | Henüz kabul kaydı yok |
-| F05 | Başlanmadı | Henüz kabul kaydı yok |
-| F06 | Başlanmadı | Henüz kabul kaydı yok |
-| F07 | Başlanmadı | Henüz kabul kaydı yok |
-| F08 | Başlanmadı | Henüz kabul kaydı yok |
-| F09 | Başlanmadı | Henüz kabul kaydı yok |
-| F10 | Başlanmadı | Henüz kabul kaydı yok |
-| F11 | Başlanmadı | Henüz kabul kaydı yok |
-| F12 | Başlanmadı | Henüz kabul kaydı yok |
+| F00 | Kapsam ve çalışma akışı | Merge var |
+| F01 | Runtime, audit ve Windows betiği geri taşındı | Gerçek model/Windows/CUDA/offline bekliyor |
+| F02 | SQLite migration, FastAPI | Bekliyor |
+| F03 | Token bütçeli ContextSnapshot | Bekliyor |
+| F04 | Taksonomi, local model JSON analizi ve heuristic fallback | Bekliyor |
+| F05 | Üç aday, şema, bounded retry, bağlam fallback | Bekliyor |
+| F06 | Deterministik ranking ve skor özellikleri | Bekliyor |
+| F07 | Tıklama, template/hash, idempotency, inference bağlantısı | Bekliyor |
+| F08 | SQLite consent/epoch/feedback/reset/export | Bekliyor |
+| F09 | Bağımsız Streamlit, yerel API | Bekliyor |
+| F10 | Gerçek API kabul çalıştırıcısı ve testler | Bekliyor |
+| F11 | Başlangıç benchmark ve kontrollü ranking ablation | Bekliyor; bağımsız insan değerlendirmesi gerekli |
+| F12 | Release checklist/handoff | Yayınlanmadı; BLOKE |
 
-F01 yerel gerçek model smoke, runtime kurulumu, OS network evidence ve performans ölçümleri çalıştırılmadı. F02'ye geçilmez. Model ve kullanıcı verisi depoya eklenmez.
+Yeni kodlar bu PR'da yazıldı; Windows, paket çözümü, yeni testler, Qwen inference, UI, benchmark, OS ağ izolasyonu çalıştırılmadı. Önceki PR #4 11/11 ve #5 7/7 kayıtları tarihsel; yeni commit'in kanıtı değildir. [PC ajanı](docs/PC-AGENT-ACCEPTANCE.md).

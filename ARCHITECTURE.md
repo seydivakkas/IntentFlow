@@ -31,3 +31,6 @@ POST /v1/conversations; GET /v1/conversations/{id}; POST /v1/conversations/{id}/
 backend/, acpqe/{context_intelligence,intent_prediction,next_query_generation,adaptive_ranking,dynamic_prompt_expansion,behavioral_learning}/, llm/, memory/, frontend/, tests/, benchmarks/. F01–F09 gerçek kodla oluşturulur; boş klasörler işlev sayılmaz.
 
 Çelişki notu: kapsam §3 Docker network none önerisi ile ayrı loopback servisleri aynı ağ ad alanında olmalıdır. Dış trafik sıfır; yerel loopback istisnadır. Kapsam metni değiştirilmedi; yorum sahibin onayına tabidir.
+
+## Dikey dilim
+`backend/service.py` orkestrasyon, `acpqe/` altı modül, `LocalModel.generate` gerçek Qwen bağlantısı. Cevap ve üç aday izlenebilir; geçerli üçlü yoksa açık hata ve sıfır kart. `frontend/app.py` yerel HTTP ve plain text render. Test fixture yalnız testlerde. Native güvenlik kabulü açık.

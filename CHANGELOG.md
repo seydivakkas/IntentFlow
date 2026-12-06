@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — F02–F12 integrated development candidate
+- F01 #4/#5 dosyaları main'deki eksiklikten geri taşındı.
+- ADR 0004 ile gerçek cihaz kabulü PC'ye ertelendi; release kapıları korunuyor.
+- SQLite, altı modül, FastAPI, Streamlit, tek tıklama, yerel öğrenme.
+- App wheel hazırlama, gerçek E2E runner, başlangıç benchmark ve release handoff.
+- Yeni kod testleri henüz çalıştırılmadı; v1.0 yayınlanmadı.
+
+## Unreleased — F01.10 Windows kabul otomasyonu
+- Explicit Prepare ve offline Accept, CPU/CUDA ayrı bundle, SHA-256 model/source/wheel kayıtları ve hash kilitli yerel wheel kurulumu.
+- Yerel kabul raporu; manuel native ağ/offload/yanıt/lisans incelemesi zorunlu.
+- 7 yeni wheel evidence testi geçti. PowerShell/Windows/CUDA gerçek çalıştırması bekliyor; F02 bloke.
+
+## Unreleased — F01 teknik denetim
+- Python loopback guard, Windows path, manifest değişimi ve tokenizer kontrolleri sertleştirildi.
+- Smoke gate, memory sample counters ve Windows wheel provenance kılavuzu eklendi.
+- Linux ortamında 11/11 altyapı testi geçti; eksik model smoke negatif testi beklendiği gibi exit 1. Gerçek kabul bekliyor.
+
 ## Unreleased — F01 önerisi
 - Sabit Qwen3.5-2B GGUF manifesti, local runtime, token budget, offline Python guard ve ölçüm altyapısı.
 - Yerel smoke CLI, örnek config ve izole testler.

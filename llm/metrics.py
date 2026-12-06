@@ -1,7 +1,6 @@
 """Real sampled memory measurements; no fabricated GPU numbers."""
 import os
 import threading
-import time
 
 
 class MemorySampler:
@@ -13,6 +12,10 @@ class MemorySampler:
         self.vram_peak = None
         self.vram_status = "not_requested" if not gpu_requested else "unavailable"
         self._nvml = None
+        self.rss_samples = 0
+        self.rss_errors = 0
+        self.vram_samples = 0
+        self.vram_errors = 0
         self._stop = threading.Event()
         self._thread = None
         if gpu_requested:
@@ -24,7 +27,11 @@ class MemorySampler:
                 pass
 
     def sample(self):
-        self.rss_peak = max(self.rss_peak, self.process.memory_info().rss)
+        try:
+            self.rss_peak = max(self.rss_peak, self.process.memory_info().rss)
+            self.rss_samples += 1
+        except Exception:
+            self.rss_errors += 1
         n = self._nvml
         if n is None:
             return
@@ -42,9 +49,12 @@ class MemorySampler:
                         found = True
             if found:
                 self.vram_peak = max(self.vram_peak or 0, used)
+                self.vram_samples += 1
                 self.vram_status = "sampled_process"
+            else:
+                self.vram_errors += 1
         except Exception:
-            pass
+            self.vram_errors += 1
 
     def _poll(self):
         while not self._stop.wait(0.05):
@@ -63,10 +73,15 @@ class MemorySampler:
             self.sample()
         finally:
             if self._nvml is not None:
-                self._nvml.nvmlShutdown()
+                try:
+                    self._nvml.nvmlShutdown()
+                except Exception:
+                    self.vram_errors += 1
 
     def result(self):
         return {"peak_rss_bytes_sampled": self.rss_peak,
                 "peak_vram_bytes_sampled": self.vram_peak,
                 "vram_measurement": self.vram_status,
+                "rss_samples": self.rss_samples, "rss_sample_errors": self.rss_errors,
+                "vram_samples": self.vram_samples, "vram_sample_errors": self.vram_errors,
                 "memory_sample_interval_ms": 50}
