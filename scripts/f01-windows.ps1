@@ -21,16 +21,16 @@ $Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $Mode = $Backend.ToLowerInvariant()
 $Key = "$Mode-$Bundle"
 $Utf8 = [System.Text.UTF8Encoding]::new($false)
-$ModelSha = 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'
-$ModelBytes = [long]1280835840
-$Revision = 'e16cafb2dd14c4371d49ba6447e0e9cb558b4bc9'
-$Artifact = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/$Revision/Qwen3.5-2B-Q4_K_M.gguf"
+$ModelSha = '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4'
+$ModelBytes = [long]2740937888
+$Revision = 'e87f176479d0855a907a41277aca2f8ee7a09523'
+$Artifact = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/$Revision/Qwen3.5-4B-Q4_K_M.gguf"
 $SourceSha = '0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f'
 $RuntimeVersion = '0.3.38'
 $SourceName = "llama_cpp_python-$RuntimeVersion.tar.gz"
 $Requirements = Join-Path $Root 'requirements-f01.lock.txt'
 $Helper = Join-Path $Root 'scripts\f01_wheels.py'
-$Model = Join-Path $Root 'models\Qwen3.5-2B-Q4_K_M.gguf'
+$Model = Join-Path $Root 'models\Qwen3.5-4B-Q4_K_M.gguf'
 $Base = Join-Path $Root 'local_data\f01'
 $BundleDir = Join-Path $Base "bundles\$Key"
 $WheelDir = Join-Path $BundleDir 'wheels'
@@ -136,7 +136,7 @@ function Assert-Offline([string]$Checkpoint) {
 function Assert-PinnedInputs {
     $manifest = Read-Json (Join-Path $Root 'model-manifest.json')
     $example = Read-Json (Join-Path $Root 'config.example.json')
-    if ($manifest.model -ne 'Qwen/Qwen3.5-2B' -or $manifest.license -ne 'Apache-2.0' -or $manifest.revision -ne $Revision -or $manifest.artifact -ne $Artifact -or $manifest.sha256 -ne $ModelSha -or [long]$manifest.size_bytes -ne $ModelBytes -or $example.MODEL_CHECKSUM -ne $ModelSha -or $example.MODEL_VERSION -ne "unsloth/$Revision" -or $example.MODEL_PATH -ne 'models/Qwen3.5-2B-Q4_K_M.gguf') { throw 'PINNED_MODEL_METADATA_MISMATCH' }
+    if ($manifest.model -ne 'Qwen/Qwen3.5-4B' -or $manifest.license -ne 'Apache-2.0' -or $manifest.revision -ne $Revision -or $manifest.artifact -ne $Artifact -or $manifest.sha256 -ne $ModelSha -or [long]$manifest.size_bytes -ne $ModelBytes -or $example.MODEL_CHECKSUM -ne $ModelSha -or $example.MODEL_VERSION -ne "unsloth/$Revision" -or $example.MODEL_PATH -ne 'models/Qwen3.5-4B-Q4_K_M.gguf') { throw 'PINNED_MODEL_METADATA_MISMATCH' }
     if (-not (Select-String -LiteralPath $Requirements -Pattern "^llama-cpp-python==$([regex]::Escape($RuntimeVersion))$" -Quiet)) { throw 'RUNTIME_PIN_MISMATCH' }
     $script:Report.checks.requirements_sha256 = Hash $Requirements
     $script:Report.checks.model_manifest_sha256 = Hash (Join-Path $Root 'model-manifest.json')

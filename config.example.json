@@ -1,7 +1,7 @@
 {
-  "MODEL_PATH": "models/Qwen3.5-2B-Q4_K_M.gguf",
-  "MODEL_CHECKSUM": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
-  "MODEL_VERSION": "unsloth/e16cafb2dd14c4371d49ba6447e0e9cb558b4bc9",
+  "MODEL_PATH": "models/Qwen3.5-4B-Q4_K_M.gguf",
+  "MODEL_CHECKSUM": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+  "MODEL_VERSION": "unsloth/e87f176479d0855a907a41277aca2f8ee7a09523",
   "DB_PATH": "local_data/intentflow.sqlite3",
   "BIND_HOST": "127.0.0.1",
   "BIND_PORT": 8000,

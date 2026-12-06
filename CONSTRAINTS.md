@@ -1,6 +1,6 @@
 # ACPQE-2B — Proje Sınırlarını Çizen ve Sabitleyen Bağlayıcı Kural Seti  
-**Sürüm:** v1.0 Kapsam Dondurma Referansı  
-**Amaç:** Yerel çalışan 2B ölçekli bir dil modeli üzerinde, kullanıcının sonraki muhtemel sorgularını tahmin eden ve kapsamlı prompt üreten sistemin kapsamını çizmek, sınırlandırmak ve değiştirmeye karşı sabitlemek.
+**Sürüm:** v1.1 Kapsam Revizyonu (yalnız model; [ADR 0005](ADR/0005-qwen35-4b.md))
+**Amaç:** Yerel çalışan 4B ölçekli bir dil modeli üzerinde, kullanıcının sonraki muhtemel sorgularını tahmin eden ve kapsamlı prompt üreten sistemin kapsamını çizmek, sınırlandırmak ve değiştirmeye karşı sabitlemek.
 
 Aşağıdaki kurallar, `CONSTRAINTS.md`, `SCOPE_FREEZE.md` veya eşdeğer bir bağlayıcı kapsam belgesi olarak doğrudan kullanılabilir.
 
@@ -43,7 +43,7 @@ Aşağıdaki kararlar, proje tanımında verilen sınır matrisinin normatif kar
 | Sınır Kararı | Bağlayıcı Kural |
 |---|---|
 | Proje adı: ACPQE-2B | **[Z]** Ürün, API, model kartı ve dokümantasyonlarda proje adı ACPQE-2B olarak kullanılmalıdır. GitHub depo adı IntentFlow olmalıdır. Başka bir proje adıyla aynı kapsamda ikinci bir ürün tanımlanamaz. |
-| LLM: Qwen3.5-2B | **[Z]** V1.0 kapsamında kullanılacak dil modeli Qwen3.5-2B olmalıdır. **[Y]** Başka bir LLM, bulut modeli, ticari model veya yedek model servisi çalışma zamanında kullanılamaz. |
+| LLM: Qwen3.5-4B | **[Z]** V1.0 kapsamında kullanılacak dil modeli Qwen3.5-4B olmalıdır. **[Y]** Başka bir LLM, bulut modeli, ticari model veya yedek model servisi çalışma zamanında kullanılamaz. |
 | Çalışma ortamı: Tamamen yerel | **[Z]** Tüm bileşenler kullanıcı cihazında yerel olarak çalışmalıdır. **[Y]** Bulut sunucu, uzak CPU/GPU, managed service veya remote inference kullanılamaz. |
 | İnternet bağımlılığı: Yok | **[Z]** Çalışma zamanında hiçbir dış ağ isteği yapılmamalıdır. **[Y]** DNS sorgusu, HTTP isteği, WebSocket bağlantısı, paket indirme, güncelleme kontrolü, telemetri veya CDN erişimi yasaktır. |
 | Ücretli API: Yok | **[Y]** Herhangi bir ücretli API, token servisi, embedding servisi, arama servisi, depolama servisi veya model barındırma servisi kullanılamaz. |
@@ -71,7 +71,7 @@ Sistem sınırının içinde olması gereken bileşenler:
 - ACPQE orkestrasyon katmanı
 - Altı çekirdek modül
 - SQLite veri katmanı
-- Yerel Qwen3.5-2B model çalışma zamanı
+- Yerel Qwen3.5-4B model çalışma zamanı
 - Yerel log, konfigürasyon ve izlenebilirlik dosyaları
 
 Sistem sınırının dışında kalan ve çizimde “kapsam dışı” olarak gösterilmesi gereken unsurlar:
@@ -104,7 +104,7 @@ Sistem sınırının dışında kalan ve çizimde “kapsam dışı” olarak g�
 
 ### 2.4. Model Sınırı
 
-**[Z]** Qwen3.5-2B modeli yerel diskte bulunmalı, yerel çalışma zamanı tarafından yüklenmelidir.
+**[Z]** Qwen3.5-4B modeli yerel diskte bulunmalı, yerel çalışma zamanı tarafından yüklenmelidir.
 
 **[Y]** Modelin çalışma zamanında indirilmesi, uzaktan çözülmesi, uzaktan güncellenmesi veya başka bir servis üzerinden çağrılması yasaktır.
 
@@ -166,7 +166,7 @@ Sistem sınırının dışında kalan ve çizimde “kapsam dışı” olarak g�
 
 ### 4.4. Model Çalışma Zamanı
 
-1. **[Z]** Qwen3.5-2B modeli yerel olarak yüklenmelidir.
+1. **[Z]** Qwen3.5-4B modeli yerel olarak yüklenmelidir.
 2. **[Z]** Model dosya yolu, dosya boyutu, checksum ve lisans bilgisi kayıt altına alınmalıdır.
 3. **[Z]** Model çalışma zamanı, backend tarafından kontrol edilen yerel bir süreç veya kütüphane olmalıdır.
 4. **[Y]** Model, ayrı bir dış servis olarak çalışan başka bir proje bağımlılığına devredilemez.
@@ -231,7 +231,7 @@ Kurallar:
 3. **[Z]** Öneriler kısa, anlaşılır ve tıklanabilir sorgu formunda olmalıdır.
 4. **[Z]** Öneriler birbirinden anlamsal olarak farklı olmalıdır.
 5. **[Z]** Öneriler, son kullanıcı sorgusu veya son asistan yanıtıyla tamamen tekrar olmamalıdır.
-6. **[Z]** Öneriler, 2B modelin yerel bağlam içinde yanıtlayabileceği ölçüde uygulanabilir olmalıdır.
+6. **[Z]** Öneriler, 4B modelin yerel bağlam içinde yanıtlayabileceği ölçüde uygulanabilir olmalıdır.
 7. **[Y]** Öneriler harici bilgi, canlı veri, web araması veya araç çağrısı gerektiremez.
 8. **[Y]** Öneriler kod çalıştırma, dosya silme, sistem değişikliği veya dış servis erişimi talep edemez.
 9. **[Z]** Model geçersiz çıktı üretirse, sınırlı sayıda yerel retry yapılmalı; başarısızlıkta onaylanmış fallback şablonları kullanılmalıdır.
@@ -256,7 +256,7 @@ Kurallar:
 
 ### 5.5. Dynamic Prompt Expansion — Dinamik Prompt Genişletme
 
-**Sorumluluk:** Kullanıcının tıkladığı öneriyi, 2B model için kapsamlı ama token bütçeli bir prompta dönüştürmek.
+**Sorumluluk:** Kullanıcının tıkladığı öneriyi, 4B model için kapsamlı ama token bütçeli bir prompta dönüştürmek.
 
 Kurallar:
 
@@ -273,7 +273,7 @@ Kurallar:
 4. **[Z]** Genişletilmiş prompt, tanımlı maksimum token bütçesini aşmamalıdır.
 5. **[Y]** Prompt, harici bilgi ekleyemez; yalnızca yerel bağlamdan beslenebilir.
 6. **[Y]** Prompt, modelin bilmediği gerçekleri kesin gibi sunmasını teşvik edemez.
-7. **[Z]** Kullanıcı bir öneriye tıkladığında genişletilmiş prompt otomatik olarak üretilmeli ve v1.0 akışına göre 2B modelde çalıştırılmalıdır.
+7. **[Z]** Kullanıcı bir öneriye tıkladığında genişletilmiş prompt otomatik olarak üretilmeli ve v1.0 akışına göre 4B modelde çalıştırılmalıdır.
 8. **[Z]** Genişletilmiş promptun hash’i, şablon versiyonu ve girdi bağlamı loglanmalıdır.
 9. **[Ö]** Kullanıcı, üretilen promptu inceleyebilmeli veya iptal edebilmelidir; ancak bu, temel otomatik akışı bozmamalıdır.
 10. **[Y]** Prompt genişletme, zincirleme düşünme metnini kullanıcıya ham olarak göstermemelidir.
@@ -314,9 +314,9 @@ Projenin sekiz adımlık temel döngüsü, aşağıdaki sözleşmelerle sabitlen
 2. **[Z]** Mesaj, conversation_id, message_id ve timestamp ile kaydedilmelidir.
 3. **[Y]** Kullanıcı girdisi doğrudan sistem talimatı gibi çalıştırılamaz.
 
-### Adım 02 — 2B LLM cevap üretir
+### Adım 02 — 4B LLM cevap üretir
 
-1. **[Z]** Yanıt, yerel Qwen3.5-2B tarafından üretilmelidir.
+1. **[Z]** Yanıt, yerel Qwen3.5-4B tarafından üretilmelidir.
 2. **[Z]** Model parametreleri, seed, token sayısı ve gecikme kaydedilmelidir.
 3. **[Z]** Yanıt, güvenlik ve format doğrulamasından geçirilmelidir.
 4. **[Y]** Yanıt üretimi için dış API kullanılamaz.
@@ -349,7 +349,7 @@ Projenin sekiz adımlık temel döngüsü, aşağıdaki sözleşmelerle sabitlen
 3. **[Z]** Prompt token bütçesi aşılırsa kırpma/özetleme politikası uygulanmalıdır.
 4. **[Y]** Prompt, kullanıcıdan izin almadan harici veri ekleyemez.
 
-### Adım 07 — 2B LLM yeni sorguyu çalıştırır
+### Adım 07 — 4B LLM yeni sorguyu çalıştırır
 
 1. **[Z]** Genişletilmiş prompt yerel modelde çalıştırılmalıdır.
 2. **[Z]** Yeni yanıt, önceki conversation içinde message olarak kaydedilmelidir.
@@ -438,7 +438,7 @@ Projenin sekiz adımlık temel döngüsü, aşağıdaki sözleşmelerle sabitlen
 3. **[Z]** Prompt, çıktı formatını belirtmelidir.
 4. **[Z]** Prompt, modelin yalnızca verilen bağlama dayanmasını istemelidir.
 5. **[Z]** Prompt, bilinmeyen durumda “bilmiyorum” veya “belirsiz” deme izni vermeli; uydurmayı engellemelidir.
-6. **[Z]** Prompt, 2B modelin kapasitesine uygun ölçüde net ve kısa olmalıdır.
+6. **[Z]** Prompt, 4B modelin kapasitesine uygun ölçüde net ve kısa olmalıdır.
 7. **[Y]** Prompt, gizli zincirleme düşünme çıktısını kullanıcıya göstermeyi talep edemez.
 8. **[Y]** Prompt, harici kaynak, web araması, dosya erişimi veya kod çalıştırma isteyemez.
 9. **[Z]** Prompt şablonları merkezî bir kayıt altında versioned olmalıdır; dağınyık string literal’ler olarak kod içine saçılmamalıdır.
@@ -616,7 +616,7 @@ Proje sınırlarını sabitlemek için aşağıdaki dokümanlar zorunludur:
 6. **[Z]** `TEST_PLAN.md` — birim, entegrasyon, güvenlik, performans, çevrimdışı testler.
 7. **[Z]** `SECURITY.md` — threat model, prompt injection, veri gizliliği, ağ izolasyonu.
 8. **[Z]** `OPERATIONS.md` — yerel kurulum, yedekleme, geri yükleme, log yönetimi, sorun giderme.
-9. **[Z]** `MODEL_CARD.md` — Qwen3.5-2B versiyonu, checksum, lisans, parametreler, bilinen sınırlar.
+9. **[Z]** `MODEL_CARD.md` — Qwen3.5-4B versiyonu, checksum, lisans, parametreler, bilinen sınırlar.
 10. **[Z]** `CHANGELOG.md` — sürüm ve kapsam değişiklikleri.
 11. **[Z]** `ADR/` klasörü — mimari karar kayıtları.
 12. **[Z]** `LICENSE` dosyaları — proje ve üçüncü taraf lisansları.
@@ -690,7 +690,7 @@ Projenin yalnızca demo değil, doğrulanabilir ve sürdürülebilir bir sistem 
 
 ## 17. Küçük Dil Modeli İçin Özel Sınırlar
 
-Qwen3.5-2B gibi küçük bir modelin kapasitesi göz önüne alınarak aşağıdaki kurallar zorunludur:
+Qwen3.5-4B gibi küçük bir modelin kapasitesi göz önüne alınarak aşağıdaki kurallar zorunludur:
 
 1. **[Z]** Promptlar kısa, net ve yapılandırılmış olmalıdır.
 2. **[Z]** Modelden uzun serbest düşünce zinciri beklenmemelidir.
@@ -726,7 +726,7 @@ Aşağıdaki liste işaretlenmeden proje kapsamı “donmuş” sayılamaz.
 
 - [ ] Projenin tek problemi belgeye yazılmıştır.
 - [ ] Altı çekirdek modül dışında modül yoktur.
-- [ ] Qwen3.5-2B dışı model kullanılmayacaktır.
+- [ ] Qwen3.5-4B dışı model kullanılmayacaktır.
 - [ ] Tüm çalışma zamanı yereldir.
 - [ ] İnternet bağımlılığı sıfırdır.
 - [ ] Ücretli API yoktur.
@@ -772,6 +772,6 @@ Aşağıdaki liste işaretlenmeden proje kapsamı “donmuş” sayılamaz.
 
 ACPQE-2B’nin sınırlarını çizmek ve sabitlemek için gereken temel ilke şudur:
 
-**Sistem, yalnızca yerel cihazda, yalnızca Qwen3.5-2B ile, yalnızca SQLite ve FastAPI/Streamlit mimarisi içinde, yalnızca altı çekirdek modülle, yalnızca üç sonraki sorguyu tahmin ederek ve yalnızca kullanıcı davranışından yerel olarak öğrenerek çalışmalıdır.**
+**Sistem, yalnızca yerel cihazda, yalnızca Qwen3.5-4B ile, yalnızca SQLite ve FastAPI/Streamlit mimarisi içinde, yalnızca altı çekirdek modülle, yalnızca üç sonraki sorguyu tahmin ederek ve yalnızca kullanıcı davranışından yerel olarak öğrenerek çalışmalıdır.**
 
 Bu sınırların dışında kalan her unsur — bulut, API, fine-tuning, harici proje bağımlılığı, ekstra modül, otonom ajan, web erişimi, telemetri, çok kiracılık, harici veritabanı veya araç çalıştırma — v1.0 kapsamında **kesin olarak yasak** olmalıdır. Böylece proje, küçük dil modelinin sınırlı kapasitesi içinde doğrulanabilir, izlenebilir, tekrar üretilebilir ve gerçek bir ürün yaşam döngüsüne taşınabilir bir sistem olarak sabitlenmiş olur.

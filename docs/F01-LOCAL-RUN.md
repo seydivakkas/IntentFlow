@@ -3,7 +3,7 @@
 Windows için yeni önerilen otomasyon: [F01.10 Windows hazırlık ve kabul](F01-WINDOWS-ACCEPTANCE.md). Aşağıdaki manuel işlemler referans olarak korunur.
 
 ## Ön hazırlık (internet yalnızca provisioning sırasında)
-Windows CPython 3.11 x64 önerisi. CUDA build için CUDA Toolkit, MSVC Build Tools ve CMake gerekir; CPU build için CUDA gerekmez. Model dosyası repoya commit edilmez. Modeli model-manifest.json içindeki sabit artifact adresinden elle indir ve models/Qwen3.5-2B-Q4_K_M.gguf konumuna koy. Beklenen SHA-256 model-manifest.json içindedir; PowerShell Get-FileHash ile karşılaştır.
+Windows CPython 3.11 x64 önerisi. CUDA build için CUDA Toolkit, MSVC Build Tools ve CMake gerekir; CPU build için CUDA gerekmez. Model dosyası repoya commit edilmez. Modeli model-manifest.json içindeki sabit artifact adresinden elle indir ve models/Qwen3.5-4B-Q4_K_M.gguf konumuna koy. Beklenen SHA-256 model-manifest.json içindedir; PowerShell Get-FileHash ile karşılaştır.
 
 ```powershell
 py -3.11 -m venv .venv

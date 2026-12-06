@@ -22,7 +22,9 @@ def verify_turn(turn, settings):
     require(len(cards)==3 and len({c["id"] for c in cards})==3 and len({c["intent"] for c in cards})==3,"THREE_DISTINCT_REQUIRED")
     require([c["rank"] for c in cards]==[1,2,3] and all(0<=c["score"]<=1 for c in cards),"RANK_INVALID")
     runs=turn["model_runs"]
-    require(any(r["stage"]=="answer" for r in runs),"MISSING_MODEL_RUN")
+    stages = [r["stage"] for r in runs]
+    require(stages in (["answer","follow_up"], ["answer","follow_up","follow_up_retry"]),
+            "UNEXPECTED_MODEL_CALL_SEQUENCE")
     for run in runs:
         m=run["metadata"]
         require(m["model"]==MODEL_ID and m["sha256"]==settings.MODEL_CHECKSUM and m["config_hash"]==settings.config_hash,"MODEL_IDENTITY_INVALID")

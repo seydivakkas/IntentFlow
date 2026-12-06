@@ -5,7 +5,7 @@ CONSTRAINTS.md bağlayıcıdır. Fazlar implementasyon açısından sıralı ile
 | Faz | Başlık | Beklenen iş |
 |---|---|---|
 | [F00](phases/F00.md) | Project Initialization & Scope Freeze | Kapsamı ve ajan iş akışını onaya sun. |
-| [F01](phases/F01.md) | Local LLM Foundation | Gerçek Qwen3.5-2B modelini yerel çalıştır. |
+| [F01](phases/F01.md) | Local LLM Foundation | Gerçek Qwen3.5-4B modelini yerel çalıştır. |
 | [F02](phases/F02.md) | FastAPI & SQLite Infrastructure | Yerel API ve kalıcı veri katmanını kur. |
 | [F03](phases/F03.md) | Context Intelligence | Token bütçeli, oturuma bağlı ContextSnapshot üret. |
 | [F04](phases/F04.md) | Intent Prediction | Mevcut ve muhtemel niyeti kapalı taksonomiyle çıkar. |

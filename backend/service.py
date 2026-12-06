@@ -6,8 +6,8 @@ from acpqe import context_intelligence as context, intent_prediction as intents
 from acpqe import next_query_generation as candidates, adaptive_ranking as ranking
 from acpqe import dynamic_prompt_expansion as expansion, behavioral_learning as learning
 from acpqe.contracts import (PipelineError, ContextSnapshot, CandidateQuery, obj, digest,
-                             json_text)
-from acpqe.templates import REGISTRY, ANSWER, EXPAND
+                             json_text, strict_json, INTENTS)
+from acpqe.templates import REGISTRY, ANSWER, EXPAND, FOLLOW_UP, FOLLOW_UP_RETRY, fill_labels
 from memory.database import Database, uid, now
 from llm.config import FoundationError
 
@@ -120,6 +120,27 @@ class Service:
                          (cid, convo["learning_epoch"]))
         return learning.summarize(rows)
 
+    def _follow_up(self, snapshot, run):
+        candidates.ensure_context_allowed(snapshot)
+        system = fill_labels(FOLLOW_UP[1], INTENTS)
+        for attempt in range(2):  # The second attempt is for invalid output only.
+            messages = [
+                {"role": "system", "content": system if not attempt else system + "\n" + FOLLOW_UP_RETRY[1]},
+                {"role": "user", "content": snapshot.summary},
+            ]
+            try:
+                result = run("follow_up" if not attempt else "follow_up_retry", messages, "suggestions")
+                if result.metrics.get("finish_reason") != "stop":
+                    raise PipelineError("FOLLOW_UP_TRUNCATED")
+                value = strict_json(result.text)
+                if not isinstance(value, dict) or set(value) != {"current", "next_intent", "confidence", "suggestions"}:
+                    raise PipelineError("FOLLOW_UP_SCHEMA_INVALID")
+                proposals = candidates.validate(value["suggestions"], snapshot, self.model, self.settings, "local_qwen")
+                return intents.resolve(snapshot, value), proposals
+            except (ValueError, TypeError, PipelineError):
+                continue
+        return intents.heuristic(snapshot), candidates.fallback(snapshot, self.model, self.settings)
+
     def turn(self, cid, key, query=None, suggestion_id=None):
         if (query is None) == (suggestion_id is None):
             raise PipelineError("EXACTLY_ONE_TURN_INPUT_REQUIRED")
@@ -185,11 +206,10 @@ class Service:
                 snap_id = uid()
                 c.execute("INSERT INTO context_snapshots VALUES(?,?,?,?,?,?,?)",
                           (snap_id,tid,assistant_id,snap.schema_version,json_text(obj(snap)),snap.input_hash,snap.token_count))
-                intent = intents.predict(snap,run)
+                intent, proposals = self._follow_up(snap, run)
                 pred_id = uid()
                 c.execute("INSERT INTO intent_predictions VALUES(?,?,?,?)",
                           (pred_id,snap_id,intent.schema_version,json_text(obj(intent))))
-                proposals = candidates.generate(snap,intent,self.model,self.settings,run)
                 ranked = ranking.rank(proposals,snap,intent,self._stats(c,cid,convo))
                 c.execute("SAVEPOINT save_candidates")
                 try:

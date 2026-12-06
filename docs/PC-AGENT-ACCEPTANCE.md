@@ -7,22 +7,22 @@ This file is the user's requested handoff. Clone the merged implementation or ex
 - Check the F02–F09 sources and F10–F12 tooling exist. Do not assume a merge means acceptance.
 
 ## 1. Online provisioning only
-Use x64 Native Tools PowerShell, Windows Python 3.11 x64, VS C++ tools, CMake, NVIDIA driver and CUDA Toolkit. Fix any package/build issues through a narrow PR. No alternative model, no remote inference.
+Use x64 Native Tools PowerShell, Windows Python 3.11 x64, VS C++ tools, CMake, NVIDIA driver and CUDA Toolkit. Fix any package/build issues through a narrow PR. Qwen3.5-4B only; no alternative model or remote inference. Use a new bundle name (below: `qwen4b`) to keep any old 2B bundle and local data intact. Old configurations are rejected by model identity validation.
 
-    powershell.exe -NoProfile -File .\scripts\f01-windows.ps1 -Action Prepare -Backend CUDA
-    powershell.exe -NoProfile -File .\scripts\prepare-app.ps1 -Backend CUDA
+    powershell.exe -NoProfile -File .\scripts\f01-windows.ps1 -Action Prepare -Backend CUDA -Bundle qwen4b
+    powershell.exe -NoProfile -File .\scripts\prepare-app.ps1 -Backend CUDA -Bundle qwen4b
 
 The app provisioner copies the verified F01 wheels and installs separate pinned app dependencies with an offline hash lock. Verify wheel source provenance, dependency resolver, build-time lock and licenses on the actual machine. No fallback. If a prepare partially fails use a new explicit bundle label, not destructive cleanup. CPU can be explicitly selected with -Backend CPU.
 
 ## 2. Offline verification
 Disconnect all external interfaces; start OS packet/connection observation (e.g. Pktmon/Wireshark plus process observation). Do not bypass native network evidence. Run F01 actual acceptance with the original bundle. The existing F01 script's f02_blocked=true denotes **real acceptance**, not whether code may be authored.
 
-    powershell.exe -NoProfile -File .\scripts\f01-windows.ps1 -Action Accept -Backend CUDA -Runs 5
+    powershell.exe -NoProfile -File .\scripts\f01-windows.ps1 -Action Accept -Backend CUDA -Bundle qwen4b -Runs 5
 
 Then use the separate app environment (adjust bundle label if needed). From repo root:
 
-    $python = '.\local_data\app\cuda-default\runtime\Scripts\python.exe'
-    $config = '.\config.f01-cuda-default.local.json'
+    $python = '.\local_data\app\cuda-qwen4b\runtime\Scripts\python.exe'
+    $config = '.\config.f01-cuda-qwen4b.local.json'
     & $python -m compileall -q acpqe backend memory frontend scripts benchmarks tests
     & $python -m unittest discover -s tests -v
     & $python -m backend.run --config $config

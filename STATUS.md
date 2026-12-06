@@ -1,6 +1,8 @@
 # Proje Durumu
 
-F00: PR #2 merge edildi. PR #3/#4/#5 merged görünüyordu; main a90f8f0 ağacında #4/#5 içerikleri eksikti. 485919f commit'i ile #5 ağacı geri taşındı. ADR 0004: kullanıcı bütün fazların kaynak kodunu önce, gerçek cihaz kabulünü kendi PC'sinde sonra istedi. CONSTRAINTS.md değişmedi.
+PR #8: Normal turda tek modelle iki çağrı ve proje sahibinin onayıyla Qwen3.5-4B pinleri ([ADR 0005](ADR/0005-qwen35-4b.md)). Gerçek 4B çıkarımı ve Windows/CUDA kabulü bekliyor.
+
+F00: PR #2 merge edildi. PR #3/#4/#5 merged görünüyordu; main a90f8f0 ağacında #4/#5 içerikleri eksikti. 485919f commit'i ile #5 ağacı geri taşındı. ADR 0004: kullanıcı bütün fazların kaynak kodunu önce, gerçek cihaz kabulünü kendi PC'sinde sonra istedi. Bu önceki PR’larda CONSTRAINTS.md değişmedi.
 
 | Faz | Implementasyon | Gerçek kabul |
 |---|---|---|

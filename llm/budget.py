@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from .config import FoundationError
 
-# Official Qwen3.5-2B chat_template.jinja text-only path, non-thinking.
+# Official Qwen3.5-4B chat_template.jinja text-only path, non-thinking.
 STOP = ["<|im_end|>", "<|endoftext|>"]
 _RESERVED = ("<|", "<think>", "</think>", "<tool_call>", "</tool_call>",
              "<tool_response>", "</tool_response>", "<function=", "</function>", "<parameter=", "</parameter>")
