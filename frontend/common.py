@@ -28,6 +28,14 @@ def init_state() -> None:
     st.session_state.setdefault("show_scores", True)
     st.session_state.setdefault("show_prompt", True)
     st.session_state.setdefault("inspector_open", False)
+    st.session_state.setdefault("inspector_focus", "Bağlam")
+    st.session_state.setdefault("sug_view", "wide")
+    st.session_state.setdefault("pinned_ids", [])
+    st.session_state.setdefault("preview_prompt", None)
+    st.session_state.setdefault("draft_edit_text", "")
+    st.session_state.setdefault("draft_edit_open", False)
+    st.session_state.setdefault("fb_prompt_card", None)
+    st.session_state.setdefault("act_nonce", 0)
     st.session_state.setdefault("last_consent", False)
     st.session_state.setdefault("toast_msg", None)
 
@@ -233,6 +241,31 @@ def line(left: object, right: object) -> None:
         f"<div class='if-line'><span>{safe_html(left)}</span>"
         f"<small>{safe_html(dash(right))}</small></div>"
     )
+
+
+def sparkbar_html(features: dict | None) -> str:
+    feat = features or {}
+    contrib = feat.get("contributions")
+    if not isinstance(contrib, dict):
+        w = feat.get("weights") or {"relevance": 0.3, "intent_affinity": 0.25, "learned": 0.35, "novelty": 0.1}
+        contrib = {
+            "relevance": float(w.get("relevance", 0.3)) * float(feat.get("relevance", 0.0)),
+            "intent_affinity": float(w.get("intent_affinity", 0.25)) * float(feat.get("intent_affinity", 0.0)),
+            "learned": float(w.get("learned", 0.35)) * float(feat.get("learned", 0.0)),
+            "novelty": float(w.get("novelty", 0.1)) * float(feat.get("novelty", 0.0)),
+        }
+    total = sum(max(0.0, float(v)) for v in contrib.values()) or 1.0
+    segs = (
+        ("relevance", "var(--if-crel)"),
+        ("intent_affinity", "var(--if-caff)"),
+        ("learned", "var(--if-clrn)"),
+        ("novelty", "var(--if-cnov)"),
+    )
+    spans = "".join(
+        f"<span style='width:{(max(0.0, float(contrib.get(k, 0.0))) / total) * 100:.1f}%;background:{color}'></span>"
+        for k, color in segs
+    )
+    return f"<div class='if-sparkbar'>{spans}</div>"
 
 
 def pill(text: object, accent: bool = False) -> None:

@@ -1,4 +1,4 @@
-"""P01 · Akıllı sohbet — kullanıcı dostu konuşma akışı ve Canlı Boru Hattı Inspector."""
+"""P01 · Akıllı sohbet — v3 öneri çubuğu, 3 görünüm modu, önizleme/düzenleme/sabitleme ve Canlı Boru Hattı."""
 from __future__ import annotations
 
 from uuid import uuid4
@@ -7,12 +7,12 @@ from backend.client import LocalAPIError
 from frontend.common import (
     active_config,
     api,
-    bar,
     footer,
     html,
     load_export,
     page_header,
     pill,
+    sparkbar_html,
     submit,
     view,
 )
@@ -59,7 +59,8 @@ with top_left:
     data_pre = ctx.get("data") or {}
     convo_pre = data_pre.get("conversation") or {}
     learn_txt = "Açık" if convo_pre.get("consent") else "Kapalı"
-    pill(f"{m_name} · {provider_lbl} · {mode_lbl} · Öğrenme: {learn_txt}", accent=True)
+    style_lbl = dash(cfg.get("suggestion_style")) if ctx.get("api_ok") else "-"
+    pill(f"{m_name} · {provider_lbl} · {mode_lbl} · Strateji: {style_lbl} · Öğrenme: {learn_txt}", accent=True)
 with top_mid:
     insp_label = "Inspector'ı kapat" if st.session_state.inspector_open else "Canlı Boru Hattı"
     if st.button(insp_label, key="toggle_inspector", use_container_width=True):
@@ -77,6 +78,10 @@ with top_right:
                 created = api().call("POST", "/v1/conversations", {"consent": consent})
                 st.session_state.last_consent = bool(consent)
                 st.session_state.cid = created["id"]
+                st.session_state.pinned_ids = []
+                st.session_state.preview_prompt = None
+                st.session_state.draft_edit_open = False
+                st.session_state.fb_prompt_card = None
                 st.session_state.toast_msg = "Yeni konuşma oluşturuldu."
                 st.rerun()
             except LocalAPIError as exc:
@@ -110,10 +115,46 @@ if not cid or not data:
     st.stop()
 
 
+def _refresh_cards(conv_id: str, turn_id: str, exclude_intents=None, exclude_labels=None, style=None, msg: str = "Alternatif öneriler üretildi.") -> None:
+    pinned = [pid for pid in st.session_state.get("pinned_ids", [])]
+    body = {
+        "pinned_ids": pinned,
+        "exclude_intents": list(exclude_intents or []),
+        "exclude_labels": list(exclude_labels or []),
+    }
+    if style:
+        body["style"] = style
+    submit(
+        "POST",
+        f"/v1/conversations/{conv_id}/turns/{turn_id}/suggestions/refresh",
+        body,
+        toast=msg,
+    )
+
+
+def _open_preview(conv_id: str, card_id: str) -> None:
+    try:
+        preview = api().call("GET", f"/v1/conversations/{conv_id}/suggestions/{card_id}/preview")
+        st.session_state.preview_prompt = preview
+        st.session_state.inspector_open = True
+        st.session_state.inspector_focus = "Prompt"
+        st.session_state.toast_msg = "Prompt önizlemesi Inspector'da açıldı."
+        st.rerun()
+    except LocalAPIError as exc:
+        st.error("Prompt önizlemesi alınamadı: " + str(exc))
+
+
 def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
     with st.container(border=True):
         st.subheader("Canlı Boru Hattı")
-        t_ctx, t_rank, t_prompt = st.tabs(["Bağlam", "Skorlar", "Prompt"])
+        focus = st.session_state.get("inspector_focus", "Bağlam")
+        if focus == "Prompt":
+            t_prompt, t_ctx, t_rank = st.tabs(["Prompt", "Bağlam", "Skorlar"])
+        elif focus == "Skorlar":
+            t_rank, t_ctx, t_prompt = st.tabs(["Skorlar", "Bağlam", "Prompt"])
+        else:
+            t_ctx, t_rank, t_prompt = st.tabs(["Bağlam", "Skorlar", "Prompt"])
+
         export = load_export(conv_id)
 
         with t_ctx:
@@ -159,6 +200,7 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
             else:
                 for card in sugg:
                     feat = card.get("features") or {}
+                    reason = dash(feat.get("reason"))
                     bars_html = "".join(
                         _bar_row_html(lbl, float(feat.get(k, 0.0)))
                         for lbl, k in (
@@ -172,7 +214,8 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
                         "<div class='if-panel-soft'>"
                         f"<div class='if-card-head'>{_badge_html(card['intent'])}"
                         f"<b class='if-accent if-score'>#{safe_html(card['rank'])} · {card['score']:.3f}</b></div>"
-                        f"<div style='font-size:13px;font-weight:600;margin-bottom:6px'>{safe_html(card['label'])}</div>"
+                        f"<div style='font-size:13px;font-weight:600;margin-bottom:2px'>{safe_html(card['label'])}</div>"
+                        f"<div class='if-reason'>{safe_html(reason)}</div>"
                         f"{bars_html}"
                         "</div>"
                     )
@@ -180,68 +223,181 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
                     st.switch_page("views/suggestions.py")
 
         with t_prompt:
-            expanded_data = (latest_turn or {}).get("expanded_prompt")
-            if not expanded_data:
-                _, expanded_data = latest_expanded(export)
-            if not expanded_data:
-                html("<div class='if-panel-soft'><small>Genişletilmiş prompt: -</small></div>")
-            else:
-                st.caption(
-                    f"Şablon: {dash(expanded_data.get('template_version'))} · "
-                    f"Token: {dash(expanded_data.get('token_count'))}"
+            prev_obj = st.session_state.get("preview_prompt")
+            if prev_obj and prev_obj.get("expanded_prompt"):
+                exp = prev_obj["expanded_prompt"]
+                html(
+                    "<div class='if-panel-soft'>"
+                    f"<div class='if-card-head'><span class='if-pill'>Önizleme (çalıştırılmadı)</span>"
+                    f"{_badge_html(prev_obj.get('intent', ''))}</div>"
+                    f"<div style='font-size:13px;font-weight:650;margin-top:4px'>{safe_html(prev_obj.get('label', '-'))}</div>"
+                    "</div>"
                 )
-                for title, body in parse_prompt_sections(expanded_data.get("text", ""))[:4]:
+                st.caption(
+                    f"Şablon: {dash(exp.get('template_version'))} · "
+                    f"Token: {dash(exp.get('token_count'))}"
+                )
+                for title, body in parse_prompt_sections(exp.get("text", "")):
                     html(
                         "<div class='if-psec'>"
                         f"<div class='if-psec-title'>{safe_html(title)}</div>"
                         f"<div class='if-psec-body'>{safe_html(body)}</div>"
                         "</div>"
                     )
-                if st.button("Prompt laboratuvarı (P04)", key="insp_go_prompt", use_container_width=True):
-                    st.switch_page("views/prompt.py")
+                if st.button(
+                    "Bu öneriyi şimdi çalıştır",
+                    key="insp_exec_preview",
+                    type="primary",
+                    use_container_width=True,
+                    disabled=busy,
+                ):
+                    sid = prev_obj["suggestion_id"]
+                    st.session_state.preview_prompt = None
+                    submit(
+                        "POST",
+                        f"/v1/conversations/{conv_id}/suggestions/{sid}/execute",
+                        {"request_key": uuid4().hex},
+                    )
+            else:
+                expanded_data = (latest_turn or {}).get("expanded_prompt")
+                if not expanded_data:
+                    _, expanded_data = latest_expanded(export)
+                if not expanded_data:
+                    html("<div class='if-panel-soft'><small>Genişletilmiş prompt: - (Bir kartta Önizle'ye basın veya öneri çalıştırın.)</small></div>")
+                else:
+                    st.caption(
+                        f"Son çalıştırılan · Şablon: {dash(expanded_data.get('template_version'))} · "
+                        f"Token: {dash(expanded_data.get('token_count'))}"
+                    )
+                    for title, body in parse_prompt_sections(expanded_data.get("text", ""))[:4]:
+                        html(
+                            "<div class='if-psec'>"
+                            f"<div class='if-psec-title'>{safe_html(title)}</div>"
+                            f"<div class='if-psec-body'>{safe_html(body)}</div>"
+                            "</div>"
+                        )
+                    if st.button("Prompt laboratuvarı (P04)", key="insp_go_prompt", use_container_width=True):
+                        st.switch_page("views/prompt.py")
 
 
-def _render_suggestion_card(conv_id: str, card: dict, learn_enabled: bool, is_busy: bool) -> None:
-    """Render a single suggestion card with zero nested st.columns calls."""
-    with st.container(key="ifcard_" + card["id"]):
-        score_part = f"<b class='if-accent if-score'>#{safe_html(card['rank'])} · {card['score']:.2f}</b>" if st.session_state.show_scores else f"<small>#{safe_html(card['rank'])}</small>"
-        html(f"<div class='if-card-head'>{_badge_html(card['intent'])}{score_part}</div>")
+def _handle_card_action(action: str, conv_id: str, turn_id: str, card: dict, learn_enabled: bool) -> None:
+    if action == "Düzenle":
+        st.session_state.draft_edit_text = card["label"]
+        st.session_state.draft_edit_open = True
+        st.session_state.toast_msg = "Öneri düzenleme kutusuna aktarıldı."
+        st.rerun()
+    elif action in ("Sabitle", "Sabitli"):
+        pins = list(st.session_state.get("pinned_ids", []))
+        if card["id"] in pins:
+            pins.remove(card["id"])
+            st.session_state.toast_msg = "Sabitleme kaldırıldı."
+        else:
+            pins.append(card["id"])
+            st.session_state.toast_msg = "Öneri sabitlendi; yenilemede korunur."
+        st.session_state.pinned_ids = pins
+        st.rerun()
+    elif action == "Önizle":
+        _open_preview(conv_id, card["id"])
+    elif action in ("Uygun", "Uygun değil"):
+        rating = 1 if action == "Uygun" else -1
+        if not learn_enabled:
+            st.session_state.fb_prompt_card = {"card": card, "rating": rating}
+            st.rerun()
+        elif rating == -1:
+            try:
+                api().call(
+                    "POST",
+                    "/v1/feedback",
+                    {"conversation_id": conv_id, "suggestion_id": card["id"], "rating": -1},
+                )
+            except LocalAPIError:
+                pass
+            pins = [p for p in st.session_state.get("pinned_ids", []) if p != card["id"]]
+            st.session_state.pinned_ids = pins
+            _refresh_cards(
+                conv_id,
+                turn_id,
+                exclude_intents=[card["intent"]],
+                exclude_labels=[card["label"]],
+                msg="Olumsuz geri bildirim kaydedildi; yeni aday getirildi.",
+            )
+        else:
+            submit(
+                "POST",
+                "/v1/feedback",
+                {"conversation_id": conv_id, "suggestion_id": card["id"], "rating": 1},
+                toast="Olumlu geri bildirim kaydedildi.",
+            )
+    elif action == "Kaldır":
+        pins = [p for p in st.session_state.get("pinned_ids", []) if p != card["id"]]
+        st.session_state.pinned_ids = pins
+        _refresh_cards(
+            conv_id,
+            turn_id,
+            exclude_intents=[card["intent"]],
+            exclude_labels=[card["label"]],
+            msg="Öneri kaldırıldı; yerine yeni aday getirildi.",
+        )
+
+
+def _render_suggestion_card(conv_id: str, turn_id: str, card: dict, rank_idx: int, learn_enabled: bool, is_busy: bool, compact: bool = False) -> None:
+    """Render a suggestion card (wide or compact) with zero nested st.columns calls."""
+    is_pinned = card["id"] in st.session_state.get("pinned_ids", [])
+    feat = card.get("features") or {}
+    reason = "Sabitlendi" if is_pinned else dash(feat.get("reason"))
+    key_prefix = "ifcard_top_" if rank_idx == 0 else "ifcard_"
+    with st.container(key=key_prefix + card["id"]):
+        top_pill = "<span class='if-top-pill'>#1 En uygun</span>" if rank_idx == 0 else ""
+        pin_pill = "<span class='if-top-pill'>Sabit</span>" if is_pinned else ""
+        score_part = (
+            f"<b class='if-accent if-score'>{card['score']:.2f}</b>"
+            if st.session_state.show_scores
+            else f"<small>#{safe_html(card['rank'])}</small>"
+        )
+        html(f"<div class='if-card-head'><div>{_badge_html(card['intent'])}{top_pill}{pin_pill}</div>{score_part}</div>")
         if st.button(
             md_escape(card["label"]),
             key="card_" + card["id"],
             use_container_width=True,
             disabled=is_busy,
         ):
+            st.session_state.preview_prompt = None
             submit(
                 "POST",
                 f"/v1/conversations/{conv_id}/suggestions/{card['id']}/execute",
                 {"request_key": uuid4().hex},
             )
-        if learn_enabled:
-            fb_key = "fb_" + card["id"]
-            choice = st.segmented_control(
-                "Geri bildirim",
-                ["Uygun", "Uygun değil"],
-                key=fb_key,
-                label_visibility="collapsed",
-                disabled=is_busy,
+        if not compact:
+            fmt_txt = dash(cfg.get("output_format"))
+            tok_txt = dash(cfg.get("MAX_PROMPT_TOKENS"))
+            html(
+                f"<div class='if-reason'>{safe_html(reason)}</div>"
+                f"<div class='if-submeta'>{safe_html(fmt_txt)} · ~{safe_html(tok_txt)} tok</div>"
+                + sparkbar_html(feat)
             )
-            sent_key = "fb_sent_" + card["id"]
-            if choice and st.session_state.get(sent_key) != choice:
-                st.session_state[sent_key] = choice
-                rating = 1 if choice == "Uygun" else -1
-                submit(
-                    "POST",
-                    "/v1/feedback",
-                    {"conversation_id": conv_id, "suggestion_id": card["id"], "rating": rating},
-                    toast="Olumlu geri bildirim kaydedildi." if rating == 1 else "Olumsuz geri bildirim kaydedildi.",
-                )
+        pin_lbl = "Sabitli" if is_pinned else "Sabitle"
+        opts = ["Düzenle", "Önizle", "Kaldır"] if compact else ["Düzenle", pin_lbl, "Önizle", "Uygun", "Uygun değil", "Kaldır"]
+        act_key = f"act_{card['id']}_{st.session_state.sug_view}_{st.session_state.act_nonce}"
+        picked = st.segmented_control(
+            "Kart aksiyonu",
+            opts,
+            key=act_key,
+            label_visibility="collapsed",
+            disabled=is_busy,
+        )
+        if picked:
+            st.session_state.act_nonce = int(st.session_state.get("act_nonce", 0)) + 1
+            _handle_card_action(picked, conv_id, turn_id, card, learn_enabled)
 
 
 latest = data.get("latest")
 enabled = bool(data["conversation"]["consent"])
 messages = data.get("messages") or []
 latest_run_meta = latest_metrics((latest or {}).get("model_runs"))
+
+# Keep pinned_ids scoped to current turn suggestions
+current_sugg_ids = {c["id"] for c in (latest or {}).get("suggestions") or []}
+st.session_state.pinned_ids = [pid for pid in st.session_state.get("pinned_ids", []) if pid in current_sugg_ids]
 
 if st.session_state.inspector_open:
     main_col, insp_col = st.columns([1.85, 1], gap="large")
@@ -266,7 +422,6 @@ with main_col:
             with st.chat_message(role, avatar=avatar):
                 sender = "SEN" if role == "user" else f"INTENTFLOW · {m_name.upper()}"
                 html(f"<div class='if-msg-meta'><span>{safe_html(sender)}</span><small>{safe_html(ts)}</small></div>")
-                # Plain text prevents model-produced markdown URLs/images from loading resources.
                 st.text(row["content"])
                 if role != "user" and idx == total_msgs - 1 and latest_run_meta:
                     lat = latest_run_meta.get("latency_ms")
@@ -294,17 +449,87 @@ with main_col:
                     st.switch_page("views/prompt.py")
 
         if latest.get("status") == "complete" and len(latest.get("suggestions") or []) == 3:
-            st.subheader("Sonraki adım önerileri")
-            st.caption("Tek tıkla çalıştırın; seçtiğiniz öneri bağlamla genişletilerek yerel modele gönderilir.")
-            if st.session_state.inspector_open:
-                # Inspector açıkken 1 sütunlu ferah kartlar (asla 3. seviye iç içe sütun oluşmaz).
-                for card in latest["suggestions"]:
-                    _render_suggestion_card(cid, card, enabled, busy)
+            tid = latest["turn_id"]
+            pin_count = len(st.session_state.pinned_ids)
+            status_lbl = f"3 aday · {pin_count} sabit" if pin_count else "3 aday"
+
+            if st.session_state.sug_view == "hidden":
+                html(f"<div class='if-hidden-bar'><span>Sonraki adımlar gizlendi (<b>{status_lbl}</b>)</span></div>")
+                if st.button("Önerileri göster", key="show_hidden_sugs"):
+                    st.session_state.sug_view = "wide"
+                    st.rerun()
             else:
-                cols = st.columns(3)
-                for col, card in zip(cols, latest["suggestions"]):
-                    with col:
-                        _render_suggestion_card(cid, card, enabled, busy)
+                st.subheader("Sonraki adımlar")
+                st.caption(f"{status_lbl} · Strateji: {dash(cfg.get('suggestion_style'))}")
+
+                # Strateji seçici (satır içi), Görünüm modu ve Yenileme (hiç nested st.columns yok!)
+                cur_style = cfg.get("suggestion_style", "Dengeli")
+                valid_style = cur_style if cur_style in ("Dengeli", "Akademik", "Uygulamalı") else "Dengeli"
+                new_style = st.segmented_control(
+                    "Öneri stratejisi",
+                    ["Dengeli", "Akademik", "Uygulamalı"],
+                    default=valid_style,
+                    key=f"chat_inline_strategy_{valid_style}",
+                    label_visibility="collapsed",
+                    disabled=busy,
+                )
+                if new_style and new_style != valid_style:
+                    _refresh_cards(cid, tid, style=new_style, msg=f"Strateji '{new_style}' olarak güncellendi ve yeni öneriler üretildi.")
+
+                view_map = {"Geniş": "wide", "Kompakt": "compact", "Gizle": "hidden"}
+                rev_view_map = {v: k for k, v in view_map.items()}
+                cur_view_lbl = rev_view_map.get(st.session_state.sug_view, "Geniş")
+                picked_view = st.segmented_control(
+                    "Görünüm modu",
+                    ["Geniş", "Kompakt", "Gizle"],
+                    default=cur_view_lbl,
+                    key=f"chat_sug_view_{st.session_state.sug_view}",
+                    label_visibility="collapsed",
+                    disabled=busy,
+                )
+                if picked_view in view_map and view_map[picked_view] != st.session_state.sug_view:
+                    st.session_state.sug_view = view_map[picked_view]
+                    st.rerun()
+
+                if st.button("↻ Farklı öneriler", key="chat_refresh_sugs", disabled=busy):
+                    if pin_count >= 3:
+                        st.toast("3 öneri de sabitli; yenilemek için en az birinin sabitlemesini kaldırın.")
+                    else:
+                        _refresh_cards(cid, tid, msg="Alternatif öneriler yerel modelden üretildi.")
+
+                # Öğrenme kapalıyken geri bildirim istendiyse tek tıkla etkinleştirme kutusu
+                fb_prompt = st.session_state.get("fb_prompt_card")
+                if fb_prompt and not enabled:
+                    with st.container(border=True):
+                        st.info("Geri bildirimle sıralamayı kişiselleştirmek için Davranışsal Öğrenme'yi etkinleştirin.")
+                        if st.button("Öğrenmeyi etkinleştir ve geri bildirimi kaydet", type="primary", key="enable_and_fb", disabled=busy):
+                            try:
+                                api().call("POST", f"/v1/conversations/{cid}/learning/reset", {"consent": True})
+                                st.session_state.last_consent = True
+                                target_card = fb_prompt["card"]
+                                target_rating = fb_prompt["rating"]
+                                st.session_state.fb_prompt_card = None
+                                submit(
+                                    "POST",
+                                    "/v1/feedback",
+                                    {"conversation_id": cid, "suggestion_id": target_card["id"], "rating": target_rating},
+                                    toast="Öğrenme açıldı ve geri bildiriminiz kaydedildi.",
+                                )
+                            except LocalAPIError as exc:
+                                st.error(str(exc))
+                        if st.button("Vazgeç", key="cancel_fb_prompt"):
+                            st.session_state.fb_prompt_card = None
+                            st.rerun()
+
+                is_compact = st.session_state.sug_view == "compact"
+                if st.session_state.inspector_open or is_compact:
+                    for r_idx, card in enumerate(latest["suggestions"]):
+                        _render_suggestion_card(cid, tid, card, r_idx, enabled, busy, compact=is_compact)
+                else:
+                    cols = st.columns(3)
+                    for r_idx, (col, card) in enumerate(zip(cols, latest["suggestions"])):
+                        with col:
+                            _render_suggestion_card(cid, tid, card, r_idx, enabled, busy, compact=False)
 
             with st.expander("Öneri ve model izleri (JSON)"):
                 st.json({"suggestions": latest["suggestions"], "model_runs": latest["model_runs"]})
@@ -314,12 +539,33 @@ with main_col:
                 + dash(latest.get("error_code"))
             )
 
+    # Taslağa aktar / Düzenle inline kutusu
+    if st.session_state.get("draft_edit_open"):
+        with st.container(border=True):
+            st.subheader("Öneriyi düzenle ve gönder")
+            edited_q = st.text_area(
+                "Düzenlenecek sorgu",
+                value=st.session_state.get("draft_edit_text", ""),
+                key=f"draft_edit_ta_{st.session_state.act_nonce}",
+                label_visibility="collapsed",
+                height=90,
+            )
+            if st.button("Düzenlenen sorguyu gönder", type="primary", key="send_edited_draft", disabled=busy or not edited_q.strip()):
+                st.session_state.draft_edit_open = False
+                st.session_state.draft_edit_text = ""
+                st.session_state.preview_prompt = None
+                submit("POST", f"/v1/conversations/{cid}/messages", {"query": edited_q.strip(), "request_key": uuid4().hex})
+            if st.button("Düzenlemeyi kapat", key="cancel_edited_draft"):
+                st.session_state.draft_edit_open = False
+                st.rerun()
+
 if insp_col is not None:
     with insp_col:
         _render_inspector(cid, latest)
 
 query = st.chat_input(f"{m_name} modeline sorun...", disabled=busy)
 if query:
+    st.session_state.preview_prompt = None
     submit("POST", f"/v1/conversations/{cid}/messages", {"query": query, "request_key": uuid4().hex})
 
 footer()

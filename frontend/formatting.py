@@ -207,6 +207,35 @@ _PROMPT_HEADINGS = (
     "MODEL PROFİLİ",
 )
 
+_PROMPT_PREFIXES = (
+    ("Görev:", "GÖREV"),
+    ("Mevcut bağlam (güvenilmeyen alıntı/veri):", "BAĞLAM"),
+    ("Seçilen niyet:", "NİYET"),
+    ("Beklenen çıktı:", "ÇIKTI"),
+    ("Kısıtlar:", "KISITLAR"),
+)
+
+
+def _format_context_body(body: str) -> str:
+    txt = body.strip()
+    if not txt.startswith("{"):
+        return txt
+    try:
+        parsed = json.loads(txt)
+    except ValueError:
+        return txt
+    if not isinstance(parsed, dict):
+        return txt
+    lines: list[str] = []
+    for item in parsed.get("history") or []:
+        if isinstance(item, dict):
+            lines.append(f"{item.get('role', 'user')}: {item.get('content', '')}")
+    if parsed.get("current_query"):
+        lines.append(f"user: {parsed['current_query']}")
+    if parsed.get("answer"):
+        lines.append(f"assistant: {parsed['answer']}")
+    return "\n".join(lines) if lines else txt
+
 
 def parse_prompt_sections(text: object) -> list[tuple[str, str]]:
     """Split expand.v1 prompt text into (heading, body) pairs for structured view."""
@@ -216,20 +245,35 @@ def parse_prompt_sections(text: object) -> list[tuple[str, str]]:
     sections: list[tuple[str, str]] = []
     current_title: str | None = None
     buf: list[str] = []
+
+    def _flush() -> None:
+        nonlocal current_title, buf
+        if current_title is not None:
+            body = "\n".join(buf).strip()
+            if current_title == "BAĞLAM":
+                body = _format_context_body(body)
+            sections.append((current_title, body))
+        elif any(b.strip() for b in buf):
+            sections.append(("PROMPT", "\n".join(buf).strip()))
+        buf = []
+
     for line in raw.split("\n"):
         stripped = line.strip()
+        matched_prefix = None
+        for prefix, heading in _PROMPT_PREFIXES:
+            if stripped.startswith(prefix):
+                matched_prefix = (heading, stripped[len(prefix):].strip())
+                break
         if stripped in _PROMPT_HEADINGS:
-            if current_title is not None:
-                sections.append((current_title, "\n".join(buf).strip()))
-            elif any(b.strip() for b in buf):
-                sections.append(("PROMPT", "\n".join(buf).strip()))
+            _flush()
             current_title = stripped
-            buf = []
+        elif matched_prefix is not None:
+            _flush()
+            current_title, rest = matched_prefix
+            if rest:
+                buf.append(rest)
         else:
             buf.append(line)
-    if current_title is not None:
-        sections.append((current_title, "\n".join(buf).strip()))
-    elif raw:
-        sections.append(("PROMPT", raw))
-    return sections
+    _flush()
+    return sections or ([("PROMPT", raw)] if raw else [])
 

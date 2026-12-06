@@ -33,6 +33,8 @@ if st.session_state.get("p08_synced_hash") != cfg_hash:
     st.session_state["p08_intent_thr"] = float(cfg.get("intent_threshold", 0.6))
     st.session_state["p08_max_sugg"] = int(cfg.get("MAX_SUGGESTION_TOKENS", 256))
     st.session_state["p08_max_prompt"] = int(cfg.get("MAX_PROMPT_TOKENS", 1024))
+    st.session_state["p08_sug_style"] = str(cfg.get("suggestion_style", "Dengeli"))
+    st.session_state["p08_out_fmt"] = str(cfg.get("output_format", "Yapılandırılmış açıklama"))
     st.session_state["p08_w_rel"] = int(round(float(rw.get("relevance", 30))))
     st.session_state["p08_w_aff"] = int(round(float(rw.get("intent_affinity", 25))))
     st.session_state["p08_w_lrn"] = int(round(float(rw.get("learned", 35))))
@@ -92,8 +94,24 @@ with tabs[2]:
         st.caption(f"Takip önerisi sayısı: {dash(cfg.get('NUM_SUGGESTIONS'))} (sabit) · Şablon: {dash(cfg.get('PROMPT_TEMPLATE_VERSION'))}")
         c1, c2 = st.columns(2)
         with c1:
+            st.selectbox(
+                "Öneri stratejisi (M03 / M04)",
+                ["Dengeli", "Akademik", "Uygulamalı"],
+                key="p08_sug_style",
+            )
             st.slider("Öneri çıktı bütçesi (MAX_SUGGESTION_TOKENS)", 64, 1024, step=32, key="p08_max_sugg")
         with c2:
+            st.selectbox(
+                "Varsayılan çıktı biçimi (M05)",
+                [
+                    "Yapılandırılmış açıklama",
+                    "Adım adım çözüm",
+                    "Karşılaştırmalı tablo",
+                    "Kısa özet",
+                    "Ayrıntılı teknik açıklama",
+                ],
+                key="p08_out_fmt",
+            )
             st.slider("Prompt bütçesi (MAX_PROMPT_TOKENS)", 128, 4096, step=64, key="p08_max_prompt")
 
 with tabs[3]:
@@ -143,6 +161,19 @@ with tabs[5]:
             key="w_show_prompt",
             on_change=_sync_prompt,
         )
+        v_map = {"Geniş": "wide", "Kompakt": "compact", "Gizle": "hidden"}
+        rev_v = {v: k for k, v in v_map.items()}
+        cur_v = rev_v.get(st.session_state.get("sug_view", "wide"), "Geniş")
+        picked_v = st.segmented_control(
+            "Varsayılan öneri görünümü",
+            ["Geniş", "Kompakt", "Gizle"],
+            default=cur_v,
+            key=f"p08_sug_view_{cur_v}",
+        )
+        if picked_v in v_map and v_map[picked_v] != st.session_state.get("sug_view"):
+            st.session_state.sug_view = v_map[picked_v]
+            st.toast(f"Öneri görünümü '{picked_v}' olarak güncellendi.")
+            st.rerun()
         st.caption("Tema seçimi sayfa üst başlığındaki Gündüz / Gece / Sistem düğmelerindedir.")
 
 effective_gpu = 0 if st.session_state["p08_backend"] == "CPU" else int(st.session_state["p08_gpu_layers"])
@@ -157,6 +188,8 @@ patch_payload = {
     "MAX_RESPONSE_TOKENS": int(st.session_state["p08_max_resp"]),
     "MAX_SUGGESTION_TOKENS": int(st.session_state["p08_max_sugg"]),
     "MAX_PROMPT_TOKENS": int(st.session_state["p08_max_prompt"]),
+    "suggestion_style": str(st.session_state["p08_sug_style"]),
+    "output_format": str(st.session_state["p08_out_fmt"]),
     "intent_threshold": float(st.session_state["p08_intent_thr"]),
     "min_observations": int(st.session_state["p08_min_obs"]),
     "smoothing": int(st.session_state["p08_smooth"]),
@@ -180,6 +213,8 @@ current_comparable = {
     "MAX_RESPONSE_TOKENS": int(cfg.get("MAX_RESPONSE_TOKENS", 512)),
     "MAX_SUGGESTION_TOKENS": int(cfg.get("MAX_SUGGESTION_TOKENS", 256)),
     "MAX_PROMPT_TOKENS": int(cfg.get("MAX_PROMPT_TOKENS", 1024)),
+    "suggestion_style": str(cfg.get("suggestion_style", "Dengeli")),
+    "output_format": str(cfg.get("output_format", "Yapılandırılmış açıklama")),
     "intent_threshold": float(cfg.get("intent_threshold", 0.6)),
     "min_observations": int(cfg.get("min_observations", 3)),
     "smoothing": int(cfg.get("smoothing", 4)),
@@ -232,6 +267,8 @@ with b3:
                         "MAX_RESPONSE_TOKENS": int(defs["MAX_RESPONSE_TOKENS"]),
                         "MAX_SUGGESTION_TOKENS": int(defs["MAX_SUGGESTION_TOKENS"]),
                         "MAX_PROMPT_TOKENS": int(defs["MAX_PROMPT_TOKENS"]),
+                        "suggestion_style": str(defs.get("suggestion_style", "Dengeli")),
+                        "output_format": str(defs.get("output_format", "Yapılandırılmış açıklama")),
                         "intent_threshold": float(defs["intent_threshold"]),
                         "min_observations": int(defs["min_observations"]),
                         "smoothing": int(defs["smoothing"]),

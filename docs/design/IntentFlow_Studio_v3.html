@@ -1,0 +1,2077 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IntentFlow — Local LLM Studio v3</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#090e17;
+  --bg-elev:#0d1421;
+  --side:#0e1624;
+  --panel:#121c2b;
+  --panel-hover:#162234;
+  --field:#0a111d;
+  --border:#233146;
+  --border-strong:#334763;
+  --text:#e6edf7;
+  --text-soft:#c0cde0;
+  --muted:#8fa2bc;
+  --accent:#2dd4bf;
+  --accent-strong:#5eead4;
+  --accent-bg:rgba(45,212,191,.12);
+  --accent-border:rgba(45,212,191,.38);
+  --primary-text:#062522;
+  --button:#192537;
+  --button-hover:#223248;
+  --bubble:#1f334a;
+  --bubble-border:#2e4866;
+  --warn:#f5d07a;
+  --warn-bg:rgba(245,208,122,.1);
+  --warn-border:rgba(245,208,122,.32);
+  --danger:#fb7185;
+  --danger-bg:rgba(251,113,133,.12);
+  --danger-border:rgba(251,113,133,.35);
+  --ok:#34d399;
+  --ok-bg:rgba(52,211,153,.12);
+  --c-rel:#38bdf8;
+  --c-aff:#a78bfa;
+  --c-lrn:#2dd4bf;
+  --c-nov:#fbbf24;
+  --shadow:0 10px 30px rgba(0,0,0,.28);
+  --shadow-lg:0 20px 50px rgba(0,0,0,.48);
+  --radius:12px;
+  --radius-sm:8px;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f3f6fb;
+  --bg-elev:#ffffff;
+  --side:#ffffff;
+  --panel:#ffffff;
+  --panel-hover:#f8fafd;
+  --field:#f3f6fb;
+  --border:#dce4ef;
+  --border-strong:#bcc8d9;
+  --text:#132033;
+  --text-soft:#31435a;
+  --muted:#5a6e86;
+  --accent:#0d9488;
+  --accent-strong:#0f766e;
+  --accent-bg:rgba(13,148,136,.1);
+  --accent-border:rgba(13,148,136,.34);
+  --primary-text:#ffffff;
+  --button:#edf2f8;
+  --button-hover:#e2eaf4;
+  --bubble:#dfeefc;
+  --bubble-border:#bfd8f2;
+  --warn:#8a5a08;
+  --warn-bg:#fff8e6;
+  --warn-border:#ecd192;
+  --danger:#be123c;
+  --danger-bg:#fff1f2;
+  --danger-border:#fecdd3;
+  --ok:#047857;
+  --ok-bg:#ecfdf5;
+  --c-rel:#0284c7;
+  --c-aff:#7c3aed;
+  --c-lrn:#0d9488;
+  --c-nov:#d97706;
+  --shadow:0 8px 24px rgba(19,32,51,.06);
+  --shadow-lg:0 18px 45px rgba(19,32,51,.14);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font:14px/1.55 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  overflow:hidden;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease,transform .1s ease,opacity .15s ease}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+
+/* Shell Layout */
+.shell{display:grid;grid-template-columns:256px minmax(0,1fr);height:100vh;overflow:hidden}
+aside.sidebar{
+  background:var(--side);border-right:1px solid var(--border);
+  padding:18px 14px 14px;display:flex;flex-direction:column;gap:4px;overflow-y:auto;z-index:40;
+}
+.brand-row{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 14px}
+.brand{display:flex;align-items:center;gap:10px}
+.brand-mark{
+  width:34px;height:34px;border-radius:10px;background:var(--accent-bg);
+  border:1px solid var(--accent-border);color:var(--accent);display:grid;place-items:center;flex-shrink:0;
+}
+.brand-title{font-size:18px;font-weight:800;letter-spacing:-.6px;line-height:1.1}
+.brand-sub{font-size:10px;letter-spacing:1.4px;color:var(--muted);display:block;margin-top:2px}
+.cmd-trigger{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;
+  padding:8px 10px;margin-bottom:8px;background:var(--field);border:1px solid var(--border);
+  border-radius:var(--radius-sm);color:var(--muted);font-size:12px;text-align:left;
+}
+.cmd-trigger:hover{border-color:var(--border-strong);color:var(--text)}
+kbd{
+  font:10.5px/1 var(--mono);padding:3px 5px;border-radius:5px;
+  background:var(--button);border:1px solid var(--border);color:var(--muted);
+}
+.nav-section{font-size:10px;font-weight:700;letter-spacing:1.6px;color:var(--muted);padding:12px 10px 4px;text-transform:uppercase}
+.nav{
+  display:flex;align-items:center;gap:10px;width:100%;background:transparent;border:1px solid transparent;
+  color:var(--muted);border-radius:9px;padding:9px 10px;font-weight:550;font-size:13.5px;text-align:left;
+}
+.nav svg{width:16px;height:16px;flex-shrink:0;opacity:.85}
+.nav:hover{background:var(--button);color:var(--text)}
+.nav.active{background:var(--accent-bg);color:var(--accent-strong);border-color:var(--accent-border)}
+.nav.active svg{opacity:1;color:var(--accent)}
+.nav-dot{width:7px;height:7px;border-radius:50%;background:var(--warn);margin-left:auto;flex-shrink:0}
+.nav-badge{
+  margin-left:auto;font-size:10px;padding:2px 6px;border-radius:99px;
+  background:var(--button);color:var(--muted);border:1px solid var(--border);
+}
+.sidebottom{margin-top:auto;padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.model-mini{background:var(--field);border:1px solid var(--border);border-radius:10px;padding:12px}
+.model-mini-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.status-dot{width:7px;height:7px;border-radius:50%;background:var(--warn);display:inline-block;flex-shrink:0}
+.status-dot.ok{background:var(--ok)}
+.model-mini h4{margin:5px 0 2px;font-size:13.5px;font-weight:700;overflow-wrap:anywhere}
+.model-mini-actions{margin-top:10px;display:flex;gap:6px}
+.stack-note{font-size:11px;color:var(--muted);text-align:center;padding:2px 0}
+
+/* Workspace / Topbar */
+.workspace{display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}
+.topbar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 24px;border-bottom:1px solid var(--border);background:var(--bg-elev);
+  flex-shrink:0;min-height:60px;z-index:20;
+}
+.topbar-left{display:flex;align-items:center;gap:12px;min-width:0}
+.mobile-menu-btn{display:none}
+.page-meta{min-width:0}
+.page-code{font-size:10.5px;letter-spacing:1.2px;color:var(--muted);text-transform:uppercase;display:block}
+.page-title{font-size:18px;font-weight:750;letter-spacing:-.4px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+
+/* Prototype badge + popover */
+.proto-wrap{position:relative}
+.proto-badge{
+  display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:99px;
+  font-size:11.5px;font-weight:600;background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn);
+}
+.proto-badge:hover{filter:brightness(1.06)}
+.proto-popover{
+  position:absolute;top:calc(100% + 8px);right:0;width:300px;background:var(--panel);
+  border:1px solid var(--border-strong);border-radius:12px;padding:14px;box-shadow:var(--shadow-lg);
+  z-index:60;font-size:12px;color:var(--text-soft);
+}
+.proto-popover h4{margin:0 0 6px;font-size:13px;color:var(--warn)}
+.proto-popover p{margin:0 0 8px}
+.proto-popover p:last-child{margin:0}
+
+/* Segmented Controls */
+.seg{
+  display:inline-flex;background:var(--field);border:1px solid var(--border);
+  border-radius:9px;padding:2px;gap:2px;
+}
+.seg button{
+  border:0;background:transparent;color:var(--muted);padding:5px 9px;border-radius:6px;
+  font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+}
+.seg button:hover{color:var(--text)}
+.seg button[aria-pressed="true"]{background:var(--accent-bg);color:var(--accent-strong)}
+.seg.xs button{padding:3px 8px;font-size:11px;border-radius:5px}
+
+/* Buttons & Badges */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border-radius:var(--radius-sm);padding:8px 13px;font-weight:600;font-size:13px;
+  border:1px solid var(--border);background:var(--button);color:var(--text);white-space:nowrap;
+}
+.btn:hover:not(:disabled){background:var(--button-hover);border-color:var(--border-strong)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--primary-text)}
+.btn.primary:hover:not(:disabled){filter:brightness(1.07)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){background:var(--button);color:var(--text)}
+.btn.danger{background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger)}
+.btn.sm{padding:5px 9px;font-size:12px;border-radius:7px}
+.btn.xs{padding:4px 8px;font-size:11px;border-radius:6px}
+.btn.icon{padding:7px;width:32px;height:32px}
+.btn.active-toggle{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-strong)}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);
+  border-radius:99px;padding:3px 9px;color:var(--muted);font-size:11px;font-weight:600;background:var(--field);
+}
+.pill.accent{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-strong)}
+.pill.ok{background:var(--ok-bg);border-color:rgba(52,211,153,.35);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn)}
+.pill.danger{background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger)}
+
+/* Intent badge colors */
+.intent-tag{
+  display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;
+  font-size:11px;font-weight:650;border:1px solid currentColor;
+  background:color-mix(in srgb,currentColor 12%,transparent);white-space:nowrap;
+}
+.intent-dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;flex-shrink:0}
+.it-clarify{color:#38bdf8}.it-practice{color:#34d399}.it-compare{color:#a78bfa}
+.it-summarize{color:#fbbf24}.it-expand{color:#60a5fa}.it-verify{color:#2dd4bf}
+.it-next_step{color:#f472b6}.it-alternative{color:#fb923c}.it-transform{color:#c084fc}
+html[data-theme="light"] .it-clarify{color:#0284c7}
+html[data-theme="light"] .it-practice{color:#059669}
+html[data-theme="light"] .it-compare{color:#7c3aed}
+html[data-theme="light"] .it-summarize{color:#b45309}
+html[data-theme="light"] .it-expand{color:#2563eb}
+html[data-theme="light"] .it-verify{color:#0d9488}
+html[data-theme="light"] .it-next_step{color:#db2777}
+html[data-theme="light"] .it-alternative{color:#ea580c}
+html[data-theme="light"] .it-transform{color:#9333ea}
+
+/* Content Body */
+.content-scroll{flex:1;overflow-y:auto;min-height:0}
+.page-container{max-width:1220px;margin:0 auto;padding:22px 26px 88px;display:flex;flex-direction:column;gap:16px}
+
+/* Chat Page (P01) */
+.chat-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;height:100%;overflow:hidden}
+.chat-layout.inspector-closed{grid-template-columns:minmax(0,1fr)}
+.chat-column{display:flex;flex-direction:column;height:100%;min-width:0;overflow:hidden}
+.chat-toolbar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:10px 24px;border-bottom:1px solid var(--border);background:var(--bg);flex-shrink:0;
+}
+.chat-history{
+  flex:1;overflow-y:auto;padding:20px 24px;display:flex;flex-direction:column;gap:16px;min-height:0;
+}
+.chat-inner{max-width:940px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px;flex:1}
+.msg-user{
+  align-self:flex-end;max-width:82%;padding:12px 16px;background:var(--bubble);
+  border:1px solid var(--bubble-border);border-radius:16px 16px 4px 16px;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.msg-assistant{
+  align-self:flex-start;max-width:88%;padding:14px 16px;background:var(--panel);
+  border:1px solid var(--border);border-radius:4px 16px 16px 16px;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.msg-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--accent)}
+.empty-state{margin:auto;max-width:620px;text-align:center;padding:28px 16px}
+.empty-icon{
+  width:48px;height:48px;border-radius:14px;margin:0 auto 14px;background:var(--accent-bg);
+  border:1px solid var(--accent-border);color:var(--accent);display:grid;place-items:center;
+}
+.empty-state h2{margin:0 0 6px;font-size:20px;letter-spacing:-.4px}
+.empty-state p{margin:0 0 18px;color:var(--muted)}
+.starter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;text-align:left}
+.starter-chip{
+  background:var(--panel);border:1px solid var(--border);border-radius:11px;
+  padding:12px 14px;display:flex;flex-direction:column;gap:5px;text-align:left;
+}
+.starter-chip:hover{border-color:var(--accent);background:var(--panel-hover)}
+.starter-chip strong{font-size:13px}
+.starter-chip small{color:var(--muted);font-size:11.5px}
+
+/* Bottom Dock: Enhanced Sonraki Adımlar + Composer */
+.chat-dock{
+  border-top:1px solid var(--border);background:var(--bg-elev);
+  padding:11px 24px 13px;flex-shrink:0;
+}
+.chat-dock-inner{max-width:940px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+.sug-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+}
+.sug-bar-left{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.sug-bar-title{font-size:12px;font-weight:700;color:var(--text-soft)}
+.sug-bar-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+/* Geniş Mode 3-Card Grid */
+.sug-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.sug-card{
+  background:var(--panel);border:1px solid var(--border);border-radius:11px;
+  padding:11px 12px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;
+  transition:border-color .15s ease,transform .12s ease,background .15s ease,box-shadow .15s ease;
+  cursor:pointer;position:relative;overflow:hidden;
+}
+.sug-card:hover{border-color:var(--accent);background:var(--panel-hover);transform:translateY(-1px)}
+.sug-card.top-pick{
+  border-color:var(--accent-border);
+  background:linear-gradient(180deg, color-mix(in srgb,var(--accent) 8%,var(--panel)) 0%, var(--panel) 55%);
+  box-shadow:0 4px 18px color-mix(in srgb,var(--accent) 10%,transparent);
+}
+.sug-card.top-pick:hover{border-color:var(--accent)}
+.sug-card.card-pop{animation:cardPop .22s ease}
+@keyframes cardPop{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+
+.sug-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.sug-top-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.top-pick-pill{
+  font-size:10px;font-weight:750;padding:2px 6px;border-radius:99px;
+  background:var(--accent-bg);color:var(--accent-strong);border:1px solid var(--accent-border);
+  white-space:nowrap;
+}
+.sug-label{font-size:13px;font-weight:650;line-height:1.35;color:var(--text)}
+.sug-meta{display:flex;flex-direction:column;gap:4px}
+.sug-reason{font-size:11px;color:var(--accent-strong);font-weight:550;display:flex;align-items:center;gap:4px}
+.sug-format{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 4-Color Mini Sparkbar */
+.sparkbar{
+  height:4px;border-radius:99px;background:var(--button);overflow:hidden;
+  display:flex;width:100%;margin-top:2px;
+}
+.sparkbar span{height:100%;display:block;transition:width .2s ease}
+
+.sug-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  padding-top:6px;border-top:1px solid color-mix(in srgb,var(--border) 65%,transparent);margin-top:auto;
+}
+.sug-score{font-size:12px;font-weight:750;color:var(--accent)}
+.sug-actions{display:flex;align-items:center;gap:3px}
+.mini-act{
+  background:var(--field);border:1px solid var(--border);color:var(--muted);
+  border-radius:6px;width:24px;height:24px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;font-size:11px;
+}
+.mini-act:hover:not(:disabled){border-color:var(--accent);color:var(--text);background:var(--button)}
+.mini-act.active-pin{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-strong)}
+.mini-act.voted{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-strong)}
+.mini-act.dim-discover{border-style:dashed;opacity:.58}
+.mini-act.dim-discover:hover{opacity:1;border-style:solid;border-color:var(--warn-border);color:var(--warn)}
+
+/* Kompakt Mode Single-Row Horizontal Pills */
+.sug-compact-list{
+  display:flex;align-items:center;gap:8px;overflow-x:auto;padding-bottom:2px;
+}
+.sug-pill-item{
+  flex:1 1 0;min-width:210px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  background:var(--panel);border:1px solid var(--border);border-radius:99px;
+  padding:6px 10px 6px 12px;cursor:pointer;transition:border-color .15s ease,background .15s ease;
+}
+.sug-pill-item.top-pick{border-color:var(--accent-border);background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+.sug-pill-item:hover{border-color:var(--accent);background:var(--panel-hover)}
+.sug-pill-main{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.sug-pill-rank{font-size:10.5px;font-weight:800;color:var(--accent)}
+.sug-pill-text{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sug-pill-right{display:flex;align-items:center;gap:4px;flex-shrink:0}
+
+/* Gizle (Hidden) Slim Bar */
+.sug-hidden-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:6px 12px;background:var(--field);border:1px dashed var(--border);border-radius:9px;
+  font-size:12px;color:var(--muted);
+}
+
+/* Multi-line Composer */
+.composer-box{
+  display:flex;align-items:flex-end;gap:10px;background:var(--field);
+  border:1px solid var(--border-strong);border-radius:12px;padding:8px 10px 8px 14px;
+}
+.composer-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg)}
+.composer-box textarea{
+  flex:1;background:transparent;border:0;outline:0;resize:none;
+  min-height:24px;max-height:140px;padding:4px 0;line-height:1.45;font-size:14px;
+}
+.composer-meta{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted);padding:0 2px}
+
+/* Right Inspector Drawer */
+.inspector{border-left:1px solid var(--border);background:var(--side);display:flex;flex-direction:column;height:100%;overflow:hidden}
+.inspector-head{padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0}
+.inspector-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:8px 12px;border-bottom:1px solid var(--border);flex-shrink:0}
+.inspector-tab{border:1px solid transparent;background:transparent;color:var(--muted);border-radius:7px;padding:6px 8px;font-size:12px;font-weight:650}
+.inspector-tab:hover{background:var(--button);color:var(--text)}
+.inspector-tab.active{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-strong)}
+.inspector-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px;min-height:0}
+.ins-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px}
+.ins-card h4{margin:0 0 8px;font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:space-between}
+
+/* Generic Panels, Grids, Bars */
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;min-width:0;overflow-wrap:anywhere;box-shadow:var(--shadow)}
+.panel.active-model{border:2px solid var(--accent)}
+.tiles-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tiles-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.metric{font-size:24px;font-weight:750;letter-spacing:-.5px;margin:5px 0 2px}
+.spread{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h2,h3,h4,p{margin:0}
+h3{font-size:15px;margin-bottom:8px}
+small,.muted{color:var(--muted);font-size:12px}
+.bar{height:7px;border-radius:99px;background:var(--button);overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .2s ease}
+.bar.warn i{background:var(--warn)}
+.bar.danger i{background:var(--danger)}
+
+/* Stacked Bars */
+.stacked-bar{height:12px;border-radius:99px;background:var(--button);overflow:hidden;display:flex;width:100%;margin:8px 0;border:1px solid var(--border)}
+.stacked-seg{height:100%;transition:width .18s ease}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--text-soft);margin-top:6px}
+.legend-item{display:inline-flex;align-items:center;gap:6px}
+.legend-dot{width:9px;height:9px;border-radius:3px;display:inline-block}
+
+/* Structured Prompt Sections */
+.prompt-sections{display:grid;gap:10px}
+.psec{background:var(--field);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;padding:11px 13px}
+.psec-title{font-size:10.5px;font-weight:800;letter-spacing:1.2px;color:var(--accent);margin-bottom:4px}
+.psec-body{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+pre.codebox{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border:1px solid var(--border);border-radius:9px;padding:14px;margin:0;font:12.5px/1.6 var(--mono);color:var(--text)}
+
+/* Forms & Tabs */
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{border:1px solid var(--border);border-radius:8px;background:var(--panel);padding:8px 13px;color:var(--muted);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.tab:hover{color:var(--text);border-color:var(--border-strong)}
+.tab.active{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-strong)}
+.field{margin:14px 0}
+.field:first-child{margin-top:4px}
+.field label.flabel{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;margin-bottom:6px}
+.dirty-dot{width:6px;height:6px;border-radius:50%;background:var(--warn);display:inline-block}
+input:not([type="range"]):not([type="checkbox"]),select{background:var(--field);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px 12px;width:100%;min-width:0}
+input:not([type="range"]):not([type="checkbox"]):focus,select:focus{border-color:var(--accent);outline:none}
+input[type="range"]{width:100%;accent-color:var(--accent);cursor:pointer}
+input[type="checkbox"]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.check-row{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;background:var(--field);border:1px solid var(--border);border-radius:9px;cursor:pointer}
+.line{padding:11px 0;border-bottom:1px solid var(--border)}
+.line:last-child{border:0;padding-bottom:0}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;border-bottom:1px solid var(--border);padding:10px 8px}
+th{color:var(--muted);font-weight:650}
+
+/* Dirty Bar & Toasts */
+.dirty-bar{
+  position:fixed;bottom:18px;left:calc(256px + 50% - 128px);transform:translateX(-50%);
+  width:min(680px,calc(100vw - 290px));background:var(--panel);border:1px solid var(--warn-border);
+  border-radius:12px;padding:11px 16px;box-shadow:var(--shadow-lg);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;z-index:55;
+  animation:slideUp .18s ease;
+}
+@keyframes slideUp{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+.toast-stack{
+  position:fixed;bottom:18px;right:18px;z-index:90;display:flex;flex-direction:column;gap:8px;
+  max-width:400px;pointer-events:none;
+}
+.toast{
+  pointer-events:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  background:var(--panel);border:1px solid var(--border-strong);border-radius:10px;
+  padding:11px 14px;box-shadow:var(--shadow-lg);font-size:12.5px;animation:toastIn .18s ease;
+}
+.toast.ok{border-color:rgba(52,211,153,.45)}
+.toast.warn{border-color:var(--warn-border)}
+.toast.danger{border-color:var(--danger-border)}
+.toast-body{flex:1;min-width:160px}
+.toast-close{background:transparent;border:0;color:var(--muted);padding:2px 4px}
+.toast-close:hover{color:var(--text)}
+@keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+
+/* Command Palette */
+.modal-backdrop{position:fixed;inset:0;background:rgba(4,8,15,.62);backdrop-filter:blur(4px);z-index:100;display:grid;place-items:start center;padding-top:12vh}
+.cmd-modal{width:min(560px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--border-strong);border-radius:14px;box-shadow:var(--shadow-lg);overflow:hidden}
+.cmd-input-wrap{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.cmd-input-wrap input{border:0;background:transparent;padding:4px 0;font-size:15px;width:100%}
+.cmd-input-wrap input:focus{outline:none}
+.cmd-list{max-height:340px;overflow-y:auto;padding:6px}
+.cmd-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;background:transparent;border-radius:8px;text-align:left;color:var(--text)}
+.cmd-item:hover,.cmd-item.selected{background:var(--accent-bg);color:var(--accent-strong)}
+.cmd-item small{color:var(--muted)}
+.cmd-footer{padding:8px 14px;border-top:1px solid var(--border);font-size:11px;color:var(--muted);display:flex;justify-content:space-between}
+
+.drawer-backdrop{display:none;position:fixed;inset:0;background:rgba(4,8,15,.55);z-index:35}
+.footer-note{margin-top:8px;padding-top:14px;border-top:1px solid var(--border);font-size:11.5px;color:var(--muted)}
+
+@media(max-width:1120px){
+  .chat-layout{grid-template-columns:minmax(0,1fr)}
+  .inspector{position:fixed;top:60px;right:0;bottom:0;width:min(370px,92vw);box-shadow:var(--shadow-lg);z-index:45}
+  .chat-layout.inspector-closed .inspector{display:none}
+}
+@media(max-width:860px){
+  .shell{grid-template-columns:1fr}
+  aside.sidebar{position:fixed;top:0;left:0;bottom:0;width:272px;transform:translateX(-100%);transition:transform .2s ease;box-shadow:var(--shadow-lg)}
+  body.nav-open aside.sidebar{transform:translateX(0)}
+  body.nav-open .drawer-backdrop{display:block}
+  .mobile-menu-btn{display:inline-flex}
+  .topbar{padding:10px 14px}
+  .chat-toolbar,.chat-history,.chat-dock{padding-left:14px;padding-right:14px}
+  .page-container{padding:16px 14px 96px}
+  .sug-grid,.tiles-3,.tiles-2,.starter-grid{grid-template-columns:1fr}
+  .dirty-bar{left:50%;width:calc(100vw - 24px)}
+}
+</style>
+</head>
+<body>
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="sidebar" aria-label="Ana gezinme">
+    <div class="brand-row">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 22 12 12 22 2 12 12 2"/><circle cx="12" cy="12" r="3"/></svg>
+        </div>
+        <div>
+          <div class="brand-title">IntentFlow</div>
+          <span class="brand-sub">LOCAL LLM STUDIO v3</span>
+        </div>
+      </div>
+      <button class="btn ghost icon mobile-menu-btn" data-act="close-drawer" aria-label="Menüyü kapat">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <button class="cmd-trigger" data-act="open-cmd" title="Hızlı gezinme (Ctrl+K)">
+      <span class="row" style="gap:6px">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        Hızlı komut...
+      </span>
+      <kbd>Ctrl K</kbd>
+    </button>
+    <div class="nav-section">Workspace</div>
+    <nav id="navWorkspace"></nav>
+    <div class="nav-section">System</div>
+    <nav id="navSystem"></nav>
+    <div class="sidebottom" id="sideBottom"></div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar" id="topbar"></header>
+    <div id="stage" style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column"></div>
+  </div>
+</div>
+
+<div id="dirtyMount"></div>
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+<div id="cmdMount"></div>
+
+<script>
+(()=>{
+'use strict';
+
+/* ---------------- Inline SVG Icon Set ---------------- */
+const ICONS = {
+  chat:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  intent:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+  rank:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>',
+  prompt:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  memory:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"/><line x1="9" y1="22" x2="15" y2="22"/></svg>',
+  runtime:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  model:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>',
+  settings:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  panelRight:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>',
+  eye:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+  edit:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+  pin:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+  refresh:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+  close:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+  thumbUp:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>',
+  thumbDown:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>',
+  copy:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  send:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
+  plus:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+  menu:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>',
+  info:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+  download:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+};
+
+/* ---------------- Core Data & Defaults ---------------- */
+const PAGES = [
+  {id:0, sec:'ws', code:'P01 · WORKSPACE', title:'Akıllı sohbet', nav:'Akıllı sohbet', icon:'chat'},
+  {id:1, sec:'ws', code:'P02 · M01 / M02', title:'Bağlam ve niyet analizi', nav:'Bağlam ve niyet', icon:'intent'},
+  {id:2, sec:'ws', code:'P03 · M03 / M04', title:'Öneri ve sıralama laboratuvarı', nav:'Öneri laboratuvarı', icon:'rank'},
+  {id:3, sec:'ws', code:'P04 · M05', title:'Prompt genişletme laboratuvarı', nav:'Prompt laboratuvarı', icon:'prompt'},
+  {id:4, sec:'ws', code:'P05 · M06', title:'Davranışsal bellek', nav:'Davranışsal bellek', icon:'memory'},
+  {id:5, sec:'sys', code:'P06 · RUNTIME', title:'Sistem ve performans', nav:'Sistem ve performans', icon:'runtime'},
+  {id:6, sec:'sys', code:'P07 · MODEL REGISTRY', title:'Yerel model yöneticisi', nav:'Model yöneticisi', icon:'model'},
+  {id:7, sec:'sys', code:'P08 · CONFIGURATION', title:'Gelişmiş ayarlar', nav:'Gelişmiş ayarlar', icon:'settings'}
+];
+
+const profiles = [
+  {id:'qwen', name:'Qwen3.5-2B', size:'2B', path:'models/Qwen3.5-2B-Q4_K_M.gguf', note:'Mevcut repo kapsamındaki varsayılan model'},
+  {id:'qwen25', name:'Qwen2.5-3B-Instruct', size:'3B', path:'models/qwen2.5-3b.gguf', note:'Alternatif profil · doğrulanmadı'},
+  {id:'llama', name:'Llama 3.2 3B Instruct', size:'3B', path:'models/llama-3.2-3b.gguf', note:'Alternatif profil · doğrulanmadı'},
+  {id:'gemma', name:'Gemma 3 4B IT', size:'4B', path:'models/gemma-3-4b.gguf', note:'Alternatif profil · doğrulanmadı'},
+  {id:'custom', name:'Özel yerel GGUF', size:'—', path:'models/custom.gguf', note:'Kullanıcı tanımlı yerel model profili'}
+];
+
+const defaults = {
+  model:'qwen', customName:'Özel yerel GGUF', path:profiles[0].path, checksum:'',
+  backend:'CUDA', gpuLayers:-1, threads:6, temperature:0, topP:.95, seed:42,
+  nCtx:4096, context:3072, response:512, prompt:1024, suggestion:256,
+  history:5, threshold:.6, retries:1, fallback:true,
+  style:'Dengeli', language:'Türkçe', format:'Yapılandırılmış açıklama',
+  relevance:30, affinity:25, learned:35, novelty:10,
+  minObservations:3, smoothing:4,
+  showScores:true, showPrompt:true
+};
+
+const groups = {
+  clarify:'Netleştirme', practice:'Alıştırma', compare:'Karşılaştırma',
+  summarize:'Özetleme', expand:'Genişletme', verify:'Doğrulama',
+  next_step:'Sonraki adım', alternative:'Alternatif', transform:'Dönüştürme'
+};
+const trans = {
+  clarify:'practice', practice:'verify', compare:'alternative',
+  summarize:'expand', expand:'practice', verify:'next_step',
+  next_step:'verify', alternative:'compare', transform:'verify'
+};
+const STARTERS = [
+  {title:'Binary Search nedir?', sub:'Temel mantık ve karmaşıklık analizi'},
+  {title:'TCP ile UDP farkını karşılaştır', sub:'Karşılaştırma niyeti örneği'},
+  {title:'Python async/await için örnek çöz', sub:'Alıştırma odaklı başlangıç'},
+  {title:'REST API güvenliğini özetle', sub:'Özetleme ve genişletme akışı'}
+];
+
+const DRAFT_KEYS = [
+  'model','customName','path','checksum','backend','gpuLayers','threads',
+  'temperature','topP','seed','nCtx','context','response','prompt','suggestion',
+  'history','threshold','retries','fallback','style','language','format',
+  'relevance','affinity','learned','novelty','minObservations','smoothing'
+];
+const MODEL_KEYS = ['model','customName','path','checksum','backend','gpuLayers','threads'];
+
+const clone = v => JSON.parse(JSON.stringify(v));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------------- Application State ---------------- */
+let cfg = clone(defaults);
+let draft = clone(defaults);
+let page = 0;
+let settingsTab = 0;
+let inspectorOpen = window.innerWidth > 1120;
+let inspectorTab = 0;
+let promptViewMode = 'structured';
+let protoPopoverOpen = false;
+let cmdOpen = false;
+let cmdQuery = '';
+let cmdIdx = 0;
+
+/* v3 Next Step Suggestions Control State */
+let sugView = 'wide'; // 'wide' | 'compact' | 'hidden'
+let pinnedKeys = new Set();
+let dismissedKeys = new Set();
+let suggestionOffset = 0;
+let animateKeys = new Set();
+
+let consent = false;
+let epoch = 0;
+let events = [];
+let turn = 1;
+let chosen = null;
+let previewPromptCard = null;
+let topic = 'Binary Search';
+let query = 'Binary Search nedir?';
+let theme = 'dark';
+let composerDraft = '';
+let history = [
+  {role:'user', text:query},
+  {role:'assistant', text:'Örnek yanıt: Binary Search, sıralı bir dizide arama aralığını her adımda yarıya indirerek hedef elemanı bulur. En kötü durumda zaman karmaşıklığı O(log n)\'dir.'}
+];
+
+/* ---------------- LocalStorage Preferences ---------------- */
+function loadPrefs(){
+  try{
+    const t = localStorage.getItem('intentflow.theme');
+    if(['dark','light','auto'].includes(t)) theme = t;
+    const ss = localStorage.getItem('intentflow.showScores');
+    if(ss !== null){ cfg.showScores = draft.showScores = ss === 'true'; }
+    const sp = localStorage.getItem('intentflow.showPrompt');
+    if(sp !== null){ cfg.showPrompt = draft.showPrompt = sp === 'true'; }
+    const io = localStorage.getItem('intentflow.inspectorOpen');
+    if(io !== null && window.innerWidth > 1120){ inspectorOpen = io === 'true'; }
+    const sv = localStorage.getItem('intentflow.sugView');
+    if(['wide','compact','hidden'].includes(sv)){ sugView = sv; }
+  }catch(e){}
+}
+function savePref(key, val){
+  try{ localStorage.setItem('intentflow.'+key, String(val)); }catch(e){}
+}
+function applyTheme(t){
+  theme = t;
+  document.documentElement.dataset.theme = t === 'auto'
+    ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : t;
+  savePref('theme', t);
+}
+loadPrefs();
+applyTheme(theme);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', ()=>{ if(theme==='auto') applyTheme('auto'); });
+
+/* ---------------- Toast Notifications (with optional action) ---------------- */
+function toast(msg, tone='info', action=null){
+  const stack = document.getElementById('toastStack');
+  if(!stack) return;
+  const el = document.createElement('div');
+  el.className = `toast ${tone}`;
+  const dotStyle = tone==='danger' ? 'background:var(--danger)' : tone==='info' ? 'background:var(--accent)' : '';
+  el.innerHTML = `<span class="status-dot ${tone==='ok'?'ok':''}" style="${dotStyle}"></span><span class="toast-body">${esc(msg)}</span>`;
+  if(action && action.label && typeof action.onClick === 'function'){
+    const actBtn = document.createElement('button');
+    actBtn.className = 'btn xs primary';
+    actBtn.textContent = action.label;
+    actBtn.onclick = ()=>{ el.remove(); action.onClick(); };
+    el.appendChild(actBtn);
+  }
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'toast-close';
+  closeBtn.setAttribute('aria-label', 'Kapat');
+  closeBtn.textContent = '✕';
+  closeBtn.onclick = ()=> el.remove();
+  el.appendChild(closeBtn);
+  stack.appendChild(el);
+  setTimeout(()=>{ if(el.isConnected) el.remove(); }, action ? 6500 : 3600);
+}
+
+/* ---------------- Core Inference & Ranking Logic ---------------- */
+function modelName(c=cfg){
+  return c.model === 'custom' ? (c.customName || 'Özel yerel GGUF') : (profiles.find(p=>p.id===c.model)?.name || 'Qwen3.5-2B');
+}
+function infer(q){
+  const s = (q || '').toLocaleLowerCase('tr');
+  for(const [re,k] of [
+    [/örnek|çöz|alıştırma/,'practice'],
+    [/karşılaştır|fark/,'compare'],
+    [/özet/,'summarize'],
+    [/detay|ayrıntı/,'expand'],
+    [/doğrula|kontrol/,'verify'],
+    [/sonraki|devam/,'next_step'],
+    [/alternatif|başka/,'alternative'],
+    [/çevir|dönüştür/,'transform']
+  ]){
+    if(re.test(s)) return k;
+  }
+  return 'clarify';
+}
+function labelFor(k){
+  return {
+    practice:`${topic} için örnek çöz`,
+    compare:`${topic} ile alternatifini karşılaştır`,
+    summarize:`${topic} konusunu özetle`,
+    expand:`${topic} konusunu ayrıntılı açıkla`,
+    verify:`${topic} hakkındaki bilgileri doğrula`,
+    next_step:`${topic} için sonraki adımları göster`,
+    alternative:`${topic} için alternatif yaklaşım sun`,
+    transform:`${topic} açıklamasını tabloya dönüştür`,
+    clarify:`${topic} konusunun mantığını açıkla`
+  }[k];
+}
+function getStyleSet(style = cfg.style){
+  return style === 'Akademik'
+    ? ['verify','compare','expand']
+    : style === 'Uygulamalı'
+      ? ['practice','next_step','transform']
+      : ['practice','compare','summarize'];
+}
+
+function candidates(){
+  if(!history.length) return [];
+  const intent = infer(query);
+  const styleSet = getStyleSet(cfg.style);
+  const fullPool = [...new Set([trans[intent], ...styleSet, ...Object.keys(groups)])].filter(k => k !== intent);
+
+  // Filter out dismissed keys
+  let available = fullPool.filter(k => !dismissedKeys.has(k));
+  if(available.length < 3){
+    // Wrap around if user dismissed too many
+    dismissedKeys.clear();
+    available = fullPool;
+  }
+
+  const pinned = [...pinnedKeys].filter(k => available.includes(k)).slice(0, 3);
+  const unpinned = available.filter(k => !pinned.includes(k));
+  const needed = Math.max(0, 3 - pinned.length);
+
+  let picked = [];
+  if(unpinned.length > 0 && needed > 0){
+    const start = suggestionOffset % unpinned.length;
+    for(let i = 0; i < Math.min(needed, unpinned.length); i++){
+      picked.push(unpinned[(start + i) % unpinned.length]);
+    }
+  }
+
+  return [...pinned, ...picked].slice(0, 3).map(k => ({
+    key:k, id:`${turn}-${k}`, label:labelFor(k), intent:groups[k], pinned:pinned.includes(k)
+  }));
+}
+
+function stats(k){
+  const a = events.filter(e => e.epoch === epoch && e.key === k);
+  const count = t => a.filter(e => e.type === t).length;
+  return {impressions:count('impression'), clicks:count('click'), likes:count('like'), dislikes:count('dislike')};
+}
+function getVote(cardId){
+  const ev = events.find(e => e.epoch === epoch && e.id === cardId && (e.type === 'like' || e.type === 'dislike'));
+  return ev ? ev.type : null;
+}
+function weights(source=cfg){
+  const a = [source.relevance, source.affinity, source.learned, source.novelty];
+  const s = a.reduce((x,y)=>x+y, 0);
+  return a.map(x => x / Math.max(s, 1));
+}
+function cards(){
+  const w = weights(cfg);
+  const intent = infer(query);
+  const preferred = trans[intent];
+  const styleSet = getStyleSet(cfg.style);
+
+  return candidates().map(c => {
+    const s = stats(c.key);
+    const n = s.impressions + s.likes + s.dislikes;
+    const l = consent && n >= cfg.minObservations
+      ? (s.clicks + s.likes + cfg.smoothing / 2) / (n + cfg.smoothing)
+      : .5;
+    const parts = [c.key === preferred ? .86 : .72, c.key === preferred ? .85 : .25, Math.min(1, l), .82];
+    const contrib = parts.map((v, i) => v * w[i]);
+    const score = contrib.reduce((acc, v) => acc + v, 0);
+
+    let reason = 'Alternatif keşif önerisi';
+    if(c.pinned) reason = 'Sabitlendi';
+    else if(consent && l > 0.62) reason = 'Geçmiş tercihinize göre yükseldi';
+    else if(c.key === preferred) reason = 'Niyet geçişi eşleşti';
+    else if(styleSet.includes(c.key)) reason = `${cfg.style} strateji önceliği`;
+
+    return {...c, parts, contrib, score, reason, s};
+  }).sort((a,b) => b.score - a.score || a.key.localeCompare(b.key));
+}
+function record(c, type){
+  if(consent && !events.some(e => e.epoch === epoch && e.id === c.id && e.type === type)){
+    events.push({id:c.id, key:c.key, type, epoch, time:new Date().toLocaleTimeString('tr-TR')});
+  }
+}
+function offer(){
+  candidates().forEach(c => record(c, 'impression'));
+}
+function buildPromptParts(c){
+  const ctxText = history.slice(-2 * cfg.history).map(r => `${r.role}: ${r.text}`).join('\n').slice(0, 1800) || '(Henüz bağlam yok)';
+  return [
+    {title:'GÖREV', body:c.label},
+    {title:'BAĞLAM', body:ctxText},
+    {title:'NİYET', body:c.intent},
+    {title:'ÇIKTI', body:cfg.format},
+    {title:'KISITLAR', body:`Dil: ${cfg.language}. Önceki kısıtları koru. Dış kaynak ve araç kullanma. Bilinmeyenleri uydurma.`},
+    {title:'MODEL PROFİLİ', body:`${modelName()} · Prompt bütçesi ${cfg.prompt} token (gerçek tokenizer gerekli).`}
+  ];
+}
+function makePrompt(c){
+  return buildPromptParts(c).map(p => `${p.title}\n${p.body}`).join('\n\n');
+}
+
+function resetTurnSuggestions(){
+  pinnedKeys.clear();
+  dismissedKeys.clear();
+  suggestionOffset = 0;
+  animateKeys.clear();
+}
+
+function selectCard(id){
+  const c = cards().find(x => x.id === id);
+  if(!c) return;
+  record(c, 'click');
+  chosen = {...c, prompt:makePrompt(c), partsData:buildPromptParts(c), model:modelName()};
+  previewPromptCard = null;
+  query = c.label;
+  history.push(
+    {role:'user', text:c.label},
+    {role:'assistant', text:'[Prototip] Prompt expand.v1 şablonuyla genişletildi. Gerçek LLM bağlı olmadığı için inference çalıştırılmadı; sağdaki Inspector veya Prompt Laboratuvarı üzerinden çıktıyı inceleyebilirsiniz.'}
+  );
+  turn++;
+  resetTurnSuggestions();
+  offer();
+  page = 0;
+  toast(`"${c.intent}" önerisi çalıştırıldı`, 'ok');
+  render();
+}
+
+function editCardToDraft(id){
+  const c = cards().find(x => x.id === id);
+  if(!c) return;
+  composerDraft = c.label;
+  page = 0;
+  toast('Öneri mesaj kutusuna aktarıldı; düzenleyip gönderebilirsiniz.', 'info');
+  render();
+  const qi = document.getElementById('queryInput');
+  if(qi){
+    qi.focus();
+    qi.setSelectionRange(qi.value.length, qi.value.length);
+    autoResizeComposer(qi);
+  }
+}
+
+function togglePin(key){
+  if(pinnedKeys.has(key)){
+    pinnedKeys.delete(key);
+    toast(`${groups[key]} sabitlemesi kaldırıldı.`, 'info');
+  }else{
+    pinnedKeys.add(key);
+    toast(`${groups[key]} sabitlendi; yenilemede korunur.`, 'ok');
+  }
+  render();
+}
+
+function dismissAndSwap(key, silent=false){
+  const beforeKeys = new Set(candidates().map(c => c.key));
+  pinnedKeys.delete(key);
+  dismissedKeys.add(key);
+
+  const intent = infer(query);
+  const fullPool = Object.keys(groups).filter(k => k !== intent);
+  const remaining = fullPool.filter(k => !dismissedKeys.has(k));
+  if(remaining.length < 3){
+    dismissedKeys.clear();
+    if(!silent) toast('Tüm alternatifler gezildi; havuz sıfırlandı.', 'info');
+  }else if(!silent){
+    toast(`${groups[key]} kaldırıldı; yerine yeni öneri getirildi.`, 'info');
+  }
+
+  const after = candidates();
+  animateKeys = new Set(after.map(c => c.key).filter(k => !beforeKeys.has(k)));
+  offer();
+  render();
+  setTimeout(()=> animateKeys.clear(), 300);
+}
+
+function refreshSuggestions(){
+  const beforeKeys = new Set(candidates().map(c => c.key));
+  if(pinnedKeys.size >= 3){
+    toast('3 öneri de sabitli; yenilemek için en az birinin sabitlemesini kaldırın.', 'warn');
+    return;
+  }
+  suggestionOffset += Math.max(1, 3 - pinnedKeys.size);
+  const after = candidates();
+  animateKeys = new Set(after.map(c => c.key).filter(k => !beforeKeys.has(k)));
+  offer();
+  toast('Alternatif öneri seti yüklendi.', 'info');
+  render();
+  setTimeout(()=> animateKeys.clear(), 300);
+}
+
+function setStrategyInline(style){
+  if(cfg.style === style) return;
+  const beforeKeys = new Set(candidates().map(c => c.key));
+  cfg.style = draft.style = style;
+  suggestionOffset = 0;
+  const after = candidates();
+  animateKeys = new Set(after.map(c => c.key).filter(k => !beforeKeys.has(k)));
+  offer();
+  toast(`Öneri stratejisi "${style}" olarak güncellendi.`, 'ok');
+  render();
+  setTimeout(()=> animateKeys.clear(), 300);
+}
+
+function setSugView(mode){
+  sugView = mode;
+  savePref('sugView', mode);
+  render();
+}
+
+function previewCardPrompt(id){
+  const c = cards().find(x => x.id === id);
+  if(!c) return;
+  previewPromptCard = {...c, prompt:makePrompt(c), partsData:buildPromptParts(c), model:modelName(), isPreview:true};
+  inspectorOpen = true;
+  inspectorTab = 2;
+  savePref('inspectorOpen', true);
+  toast('Prompt önizlemesi Inspector\'da açıldı', 'info');
+  render();
+}
+
+function voteCard(type, id){
+  const c = cards().find(x => x.id === id);
+  if(!c) return;
+  if(!consent){
+    toast(
+      'Geri bildirimle sıralamayı kişiselleştirmek için Davranışsal Öğrenme\'yi açın.',
+      'warn',
+      {
+        label: 'Etkinleştir ve kaydet',
+        onClick: ()=>{
+          consent = true;
+          epoch++;
+          offer();
+          voteCard(type, id);
+        }
+      }
+    );
+    return;
+  }
+  if(getVote(id)){
+    toast('Bu aday için geri bildirim zaten kaydedildi.', 'warn');
+    return;
+  }
+  record(c, type);
+  if(type === 'dislike'){
+    dismissAndSwap(c.key, true);
+    toast('Olumsuz geri bildirim kaydedildi; yerine yeni aday getirildi.', 'info');
+  }else{
+    toast('Olumlu geri bildirim kaydedildi; skorlar güncellendi.', 'ok');
+    render();
+  }
+}
+
+/* ---------------- Dirty State & Validation ---------------- */
+function changedKeys(keyList = DRAFT_KEYS){
+  return keyList.filter(k => draft[k] !== cfg[k]);
+}
+function validate(d=draft){
+  if(!/^models\/[A-Za-z0-9_./ -]+\.gguf$/i.test(d.path) || d.path.includes('..'))
+    return 'Model yolu models/ içinde geçerli bir .gguf dosyası olmalı.';
+  if(d.checksum && !/^[a-f0-9]{64}$/i.test(d.checksum))
+    return 'SHA-256 değeri tam olarak 64 hex karakter olmalı.';
+  if(d.model === 'custom' && !d.customName.trim())
+    return 'Özel model profili için bir model adı gerekli.';
+  if(d.context + d.response > d.nCtx)
+    return `Girdi (${d.context}) + yanıt (${d.response}) bütçesi runtime context (${d.nCtx}) kapasitesini aşıyor.`;
+  if(d.prompt > d.context || d.suggestion > d.response)
+    return 'Prompt bütçesi girdi bağlamından, öneri bütçesi yanıt sınırından büyük olamaz.';
+  if(d.relevance + d.affinity + d.learned + d.novelty <= 0)
+    return 'En az bir ranking ağırlığı pozitif olmalı.';
+  if(!Number.isInteger(d.seed) || d.seed < 0 || d.seed > 2147483647)
+    return 'Seed 0 ile 2147483647 arasında tam sayı olmalı.';
+  return '';
+}
+function saveDraft(){
+  const err = validate(draft);
+  if(err){
+    toast(err, 'danger');
+    renderDirtyBar();
+    return;
+  }
+  if(draft.backend === 'CPU') draft.gpuLayers = 0;
+  cfg = clone(draft);
+  offer();
+  toast('Ayarlar demo oturumuna uygulandı (gerçek runtime değişmedi).', 'ok');
+  render();
+}
+function discardDraft(){
+  const keepScores = cfg.showScores, keepPrompt = cfg.showPrompt;
+  draft = clone(cfg);
+  draft.showScores = keepScores;
+  draft.showPrompt = keepPrompt;
+  toast('Kaydedilmemiş değişiklikler geri alındı.', 'info');
+  render();
+}
+
+function downloadJSON(name, data){
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=> URL.revokeObjectURL(url), 1000);
+  toast(`${name} indirildi`, 'ok');
+}
+function copyText(text){
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try{
+    document.execCommand('copy');
+    toast('Prompt panoya kopyalandı', 'ok');
+  }catch(e){
+    toast('Kopyalama desteklenmedi; metni manuel seçebilirsiniz.', 'warn');
+  }
+  ta.remove();
+}
+
+/* ---------------- Reusable UI Helpers ---------------- */
+const intentPill = k => `<span class="intent-tag it-${esc(k)}">${esc(groups[k] || k)}</span>`;
+const bar = (v, cls='') => `<div class="bar ${cls}"><i style="width:${Math.max(0, Math.min(100, v*100)).toFixed(1)}%"></i></div>`;
+const tile = (l, v, n='') => `<div class="panel"><small>${esc(l)}</small><div class="metric num">${esc(v)}</div><small>${esc(n)}</small></div>`;
+
+function sparkbarHTML(c){
+  const total = Math.max(c.score, 0.001);
+  const segs = [
+    {label:'Bağlam katkısı', val:c.contrib[0], color:'var(--c-rel)'},
+    {label:'Niyet katkısı', val:c.contrib[1], color:'var(--c-aff)'},
+    {label:'Öğrenme katkısı', val:c.contrib[2], color:'var(--c-lrn)'},
+    {label:'Yenilik katkısı', val:c.contrib[3], color:'var(--c-nov)'}
+  ];
+  return `<div class="sparkbar" aria-label="Skor bileşeni katkıları">${segs.map(s=>`<span style="width:${((s.val/total)*100).toFixed(1)}%;background:${s.color}" title="${s.label}: ${s.val.toFixed(2)}"></span>`).join('')}</div>`;
+}
+
+function fieldRange(k, l, min, max, step=1, help=''){
+  const dirty = draft[k] !== cfg[k];
+  return `<div class="field">
+    <div class="spread">
+      <label class="flabel" for="f-${k}">${esc(l)} ${dirty?'<span class="dirty-dot" title="Değiştirildi"></span>':''}</label>
+      <b class="num" style="color:var(--accent)" id="v-${k}">${esc(draft[k])}</b>
+    </div>
+    <input id="f-${k}" data-field="${k}" type="range" min="${min}" max="${max}" step="${step}" value="${draft[k]}">
+    ${help ? `<small>${esc(help)}</small>` : ''}
+  </div>`;
+}
+function fieldInput(k, l, type='text', placeholder=''){
+  const dirty = draft[k] !== cfg[k];
+  return `<div class="field">
+    <label class="flabel" for="f-${k}">${esc(l)} ${dirty?'<span class="dirty-dot" title="Değiştirildi"></span>':''}</label>
+    <input id="f-${k}" data-field="${k}" type="${type}" value="${esc(draft[k])}" placeholder="${esc(placeholder)}">
+  </div>`;
+}
+function fieldSelect(k, l, options){
+  const dirty = draft[k] !== cfg[k];
+  return `<div class="field">
+    <label class="flabel" for="f-${k}">${esc(l)} ${dirty?'<span class="dirty-dot" title="Değiştirildi"></span>':''}</label>
+    <select id="f-${k}" data-field="${k}">${options.map(x => `<option ${draft[k]===x?'selected':''}>${esc(x)}</option>`).join('')}</select>
+  </div>`;
+}
+function fieldCheck(k, l, help='', instant=false){
+  const checked = instant ? cfg[k] : draft[k];
+  const dirty = !instant && draft[k] !== cfg[k];
+  return `<div class="field">
+    <label class="check-row">
+      <input type="checkbox" ${instant ? `data-instant="${k}"` : `data-field="${k}"`} ${checked?'checked':''}>
+      <div>
+        <div style="font-weight:600;font-size:13px">${esc(l)} ${dirty?'<span class="dirty-dot"></span>':''}</div>
+        ${help ? `<small>${esc(help)}</small>` : ''}
+      </div>
+    </label>
+  </div>`;
+}
+
+function budgetWidgetHTML(d=draft){
+  const total = d.context + d.response;
+  const over = total > d.nCtx;
+  const subErr = d.prompt > d.context || d.suggestion > d.response;
+  const denom = Math.max(d.nCtx, total, 1);
+  const ctxPct = (d.context / denom) * 100;
+  const resPct = (d.response / denom) * 100;
+  const free = d.nCtx - total;
+  return `<div class="ins-card" id="liveBudgetBox" style="${over||subErr ? 'border-color:var(--danger-border);background:var(--danger-bg)' : ''}">
+    <div class="spread">
+      <strong style="font-size:12.5px">Canlı Token Bütçesi</strong>
+      <span class="pill num ${over||subErr?'danger':'ok'}">${total} / ${d.nCtx} token</span>
+    </div>
+    <div class="stacked-bar">
+      <div class="stacked-seg" style="width:${ctxPct.toFixed(1)}%;background:var(--c-rel)" title="Girdi bağlamı"></div>
+      <div class="stacked-seg" style="width:${resPct.toFixed(1)}%;background:var(--c-lrn)" title="Maksimum yanıt"></div>
+    </div>
+    <div class="legend num">
+      <span class="legend-item"><i class="legend-dot" style="background:var(--c-rel)"></i>Girdi: ${d.context}</span>
+      <span class="legend-item"><i class="legend-dot" style="background:var(--c-lrn)"></i>Yanıt: ${d.response}</span>
+      <span class="legend-item"><i class="legend-dot" style="background:var(--button)"></i>${over ? `Aşım: +${-free}` : `Boş pay: ${free}`}</span>
+    </div>
+    ${subErr ? '<small style="color:var(--danger);display:block;margin-top:6px">Uyarı: Prompt bütçesi girdi bağlamından veya öneri bütçesi yanıt sınırından büyük.</small>' : ''}
+  </div>`;
+}
+
+function weightsWidgetHTML(d=draft){
+  const w = weights(d);
+  const sum = d.relevance + d.affinity + d.learned + d.novelty;
+  const meta = [
+    ['Bağlam', 'var(--c-rel)'],
+    ['Niyet', 'var(--c-aff)'],
+    ['Öğrenme', 'var(--c-lrn)'],
+    ['Yenilik', 'var(--c-nov)']
+  ];
+  return `<div class="ins-card" id="liveWeightsBox" style="${sum<=0?'border-color:var(--danger-border)':''}">
+    <div class="spread">
+      <strong style="font-size:12.5px">Canlı Normalize Ağırlık Dağılımı</strong>
+      <span class="pill num ${sum<=0?'danger':'accent'}">${sum<=0 ? 'Geçersiz (0)' : 'Toplam 100%'}</span>
+    </div>
+    <div class="stacked-bar">
+      ${meta.map((m,i)=>`<div class="stacked-seg" style="width:${(w[i]*100).toFixed(1)}%;background:${m[1]}"></div>`).join('')}
+    </div>
+    <div class="legend num">
+      ${meta.map((m,i)=>`<span class="legend-item"><i class="legend-dot" style="background:${m[1]}"></i>${m[0]}: ${(w[i]*100).toFixed(1)}%</span>`).join('')}
+    </div>
+  </div>`;
+}
+
+function themeButtons(){
+  return `<div class="seg" role="group" aria-label="Tema seçimi">${[
+    ['light','Gündüz'],['dark','Gece'],['auto','Sistem']
+  ].map(([k,n])=>`<button aria-pressed="${theme===k}" data-act="theme:${k}">${n}</button>`).join('')}</div>`;
+}
+
+/* ---------------- Render Sidebar & Topbar ---------------- */
+function renderChrome(){
+  const dirtyAll = changedKeys(DRAFT_KEYS).length;
+  const dirtyModel = changedKeys(MODEL_KEYS).length;
+
+  const navItem = p => {
+    const active = page === p.id;
+    let badge = '';
+    if(p.id === 6 && dirtyModel) badge = '<span class="nav-dot" title="Kaydedilmemiş model değişikliği"></span>';
+    else if(p.id === 7 && dirtyAll) badge = `<span class="nav-badge num">${dirtyAll}</span>`;
+    else if(p.id === 4 && consent) badge = '<span class="nav-badge" style="color:var(--ok);border-color:rgba(52,211,153,.35)">Açık</span>';
+    return `<button class="nav ${active?'active':''}" data-page="${p.id}" ${active?'aria-current="page"':''}>
+      ${ICONS[p.icon]}<span>${esc(p.nav)}</span>${badge}
+    </button>`;
+  };
+  document.getElementById('navWorkspace').innerHTML = PAGES.filter(p=>p.sec==='ws').map(navItem).join('');
+  document.getElementById('navSystem').innerHTML = PAGES.filter(p=>p.sec==='sys').map(navItem).join('');
+
+  document.getElementById('sideBottom').innerHTML = `
+    <div class="model-mini">
+      <div class="model-mini-head">
+        <small style="letter-spacing:.9px;font-size:10px">AKTİF PROFİL</small>
+        <span class="pill" style="padding:2px 7px;font-size:10px"><span class="status-dot"></span>Bağlı değil</span>
+      </div>
+      <h4>${esc(modelName())}</h4>
+      <small class="num">${esc(cfg.backend)} · ${cfg.nCtx} ctx · GGUF</small>
+      <div class="model-mini-actions">
+        <button class="btn sm" style="flex:1" data-act="page:6">Model değiştir</button>
+      </div>
+    </div>
+    <div class="stack-note">Python · FastAPI · SQLite · Streamlit</div>
+  `;
+
+  const p = PAGES[page];
+  document.getElementById('topbar').innerHTML = `
+    <div class="topbar-left">
+      <button class="btn ghost icon mobile-menu-btn" data-act="open-drawer" aria-label="Menüyü aç">${ICONS.menu}</button>
+      <div class="page-meta">
+        <span class="page-code">${p.code}</span>
+        <h1 class="page-title">${p.title}</h1>
+      </div>
+    </div>
+    <div class="topbar-right">
+      ${page===0 ? `<button class="btn sm ${inspectorOpen?'active-toggle':''}" data-act="toggle-inspector" title="Canlı Inspector panelini aç/kapat">${ICONS.panelRight}<span>Inspector</span></button>` : ''}
+      <div class="proto-wrap">
+        <button class="proto-badge" data-act="toggle-proto" aria-expanded="${protoPopoverOpen}">
+          ${ICONS.info}<span>Prototip Modu</span>
+        </button>
+        ${protoPopoverOpen ? `<div class="proto-popover" role="dialog" aria-label="Prototip bilgisi">
+          <h4>Yerel Tasarım Prototipi v3</h4>
+          <p>Gerçek LLM, FastAPI backend ve tokenizer bağlı değildir. Skorlar ve yanıtlar deterministik demo kurallarıyla üretilir.</p>
+          <p>Ağ bağlantısı gerektirmez. Tema, görünüm ve öneri yerleşimi tercihleri tarayıcınızda saklanır.</p>
+          <div style="text-align:right;margin-top:8px"><button class="btn sm" data-act="toggle-proto">Anladım</button></div>
+        </div>` : ''}
+      </div>
+      ${themeButtons()}
+    </div>
+  `;
+}
+
+/* ---------------- Render P01 Inspector Drawer ---------------- */
+function renderInspector(){
+  const intent = infer(query);
+  const conf = intent === 'clarify' ? .55 : .75;
+  const finalIntent = conf >= cfg.threshold ? intent : 'clarify';
+  const used = history.slice(-2 * cfg.history);
+  const ranked = cards();
+  const activePromptObj = previewPromptCard || chosen;
+
+  let body = '';
+  if(inspectorTab === 0){
+    body = `
+      <div class="ins-card">
+        <h4>M01/M02 · Niyet Akışı <button class="btn ghost sm" data-act="page:1">Tam ekran ↗</button></h4>
+        <div class="spread" style="margin-bottom:8px"><small>Tahmini niyet</small>${intentPill(finalIntent)}</div>
+        <div class="spread" style="margin-bottom:10px"><small>Beklenen sonraki</small>${intentPill(trans[finalIntent])}</div>
+        <div class="spread num"><small>Güven / Eşik</small><b>${conf.toFixed(2)} / ${cfg.threshold.toFixed(2)}</b></div>
+        ${bar(conf, conf < cfg.threshold ? 'warn' : '')}
+        <small>${conf < cfg.threshold ? 'Eşik altında · Fallback niyet aktif' : 'Güven eşiği karşılandı'}</small>
+      </div>
+      <div class="ins-card">
+        <h4>Context Snapshot <span class="pill num">${used.length} mesaj</span></h4>
+        <pre class="codebox" style="max-height:220px;overflow:auto;font-size:11.5px">${esc(used.map(r=>`${r.role}: ${r.text}`).join('\n') || 'Henüz mesaj yok.')}</pre>
+        <div class="spread" style="margin-top:8px"><small class="num">Sınır: ${cfg.history} tur · ${cfg.context} token</small><button class="btn ghost sm" data-act="settings:1">Ayarla</button></div>
+      </div>`;
+  }else if(inspectorTab === 1){
+    const w = weights(cfg);
+    body = `
+      <div class="ins-card">
+        <h4>M03/M04 · Ağırlıklar <button class="btn ghost sm" data-act="settings:3">Düzenle</button></h4>
+        <div class="stacked-bar">
+          <div class="stacked-seg" style="width:${(w[0]*100).toFixed(1)}%;background:var(--c-rel)"></div>
+          <div class="stacked-seg" style="width:${(w[1]*100).toFixed(1)}%;background:var(--c-aff)"></div>
+          <div class="stacked-seg" style="width:${(w[2]*100).toFixed(1)}%;background:var(--c-lrn)"></div>
+          <div class="stacked-seg" style="width:${(w[3]*100).toFixed(1)}%;background:var(--c-nov)"></div>
+        </div>
+        <div class="legend num" style="font-size:11px;gap:8px">
+          <span class="legend-item"><i class="legend-dot" style="background:var(--c-rel)"></i>B:${(w[0]*100).toFixed(0)}%</span>
+          <span class="legend-item"><i class="legend-dot" style="background:var(--c-aff)"></i>N:${(w[1]*100).toFixed(0)}%</span>
+          <span class="legend-item"><i class="legend-dot" style="background:var(--c-lrn)"></i>Ö:${(w[2]*100).toFixed(0)}%</span>
+          <span class="legend-item"><i class="legend-dot" style="background:var(--c-nov)"></i>Y:${(w[3]*100).toFixed(0)}%</span>
+        </div>
+      </div>
+      ${ranked.length ? ranked.map((c,i)=>`<div class="ins-card">
+        <div class="spread" style="margin-bottom:4px">
+          <strong style="font-size:12.5px">#${i+1} ${esc(c.intent)} ${c.pinned?'· Sabit':''}</strong>
+          <b class="num" style="color:var(--accent)">${c.score.toFixed(3)}</b>
+        </div>
+        <small style="display:block;margin-bottom:4px">${esc(c.label)}</small>
+        <small style="display:block;color:var(--accent-strong);margin-bottom:8px">${esc(c.reason)}</small>
+        ${['Bağlam','Niyet','Öğrenme','Yenilik'].map((n,j)=>`
+          <div class="spread num" style="font-size:11px"><span class="muted">${n}</span><span>${c.parts[j].toFixed(2)}</span></div>
+          ${bar(c.parts[j])}
+        `).join('')}
+        <div class="row" style="margin-top:8px">
+          <button class="btn sm primary" style="flex:1" data-act="choose:${c.id}">Çalıştır</button>
+          <button class="btn sm" data-act="edit:${c.id}" title="Mesaj kutusuna aktar">${ICONS.edit}</button>
+          <button class="btn sm" data-act="preview:${c.id}" title="Promptu önizle">${ICONS.eye}</button>
+        </div>
+      </div>`).join('') : '<div class="ins-card"><small>Sohbete mesaj gönderdiğinizde aday skorları burada görünür.</small></div>'}
+      <button class="btn sm" data-act="page:2">Öneri laboratuvarını aç ↗</button>`;
+  }else{
+    body = activePromptObj ? `
+      <div class="ins-card">
+        <div class="spread" style="margin-bottom:6px">
+          <span class="pill ${activePromptObj.isPreview?'warn':'accent'}">${activePromptObj.isPreview?'Önizleme (çalıştırılmadı)':'Son çalıştırılan'}</span>
+          ${intentPill(activePromptObj.key)}
+        </div>
+        <strong style="font-size:13px;display:block;margin-bottom:8px">${esc(activePromptObj.label)}</strong>
+        <div class="row">
+          <button class="btn sm" data-act="copy-inspector-prompt">${ICONS.copy} Kopyala</button>
+          ${activePromptObj.isPreview ? `<button class="btn sm primary" data-act="choose:${activePromptObj.id}">Şimdi çalıştır</button>` : `<button class="btn sm" data-act="page:3">Laboratuvarda aç</button>`}
+        </div>
+      </div>
+      <div class="prompt-sections">
+        ${activePromptObj.partsData.map(sec=>`<div class="psec"><div class="psec-title">${esc(sec.title)}</div><div class="psec-body" style="font-size:12px">${esc(sec.body)}</div></div>`).join('')}
+      </div>
+    ` : `<div class="ins-card">
+      <h4>M05 · Prompt Önizleme</h4>
+      <small>Henüz bir öneri çalıştırılmadı. Öneri kartlarındaki ${ICONS.eye} ikonuna basarak çalıştırmadan önce genişletilmiş promptu burada inceleyebilirsiniz.</small>
+    </div>`;
+  }
+
+  return `<aside class="inspector" aria-label="Canlı Boru Hattı Inspector">
+    <div class="inspector-head">
+      <div class="row" style="gap:6px"><strong style="font-size:13px">Canlı Boru Hattı</strong><span class="pill">M01–M05</span></div>
+      <button class="btn ghost icon" data-act="toggle-inspector" aria-label="Inspectorı kapat">✕</button>
+    </div>
+    <div class="inspector-tabs" role="tablist">
+      <button class="inspector-tab ${inspectorTab===0?'active':''}" data-act="ins-tab:0">Bağlam</button>
+      <button class="inspector-tab ${inspectorTab===1?'active':''}" data-act="ins-tab:1">Skorlar</button>
+      <button class="inspector-tab ${inspectorTab===2?'active':''}" data-act="ins-tab:2">Prompt</button>
+    </div>
+    <div class="inspector-body">${body}</div>
+  </aside>`;
+}
+
+/* ---------------- Render P01 Enhanced Suggestions Section ---------------- */
+function renderSuggestionsSection(ranked){
+  if(!ranked.length) return '';
+
+  const pinCount = ranked.filter(c => c.pinned).length;
+  const statusText = pinCount > 0 ? `${ranked.length} aday · ${pinCount} sabit` : `${ranked.length} aday`;
+
+  if(sugView === 'hidden'){
+    return `<div class="sug-hidden-bar">
+      <div class="row" style="gap:8px">
+        <span>Sonraki adımlar gizlendi (<b class="num">${statusText}</b> · <kbd>Alt+1/2/3</kbd> aktif)</span>
+      </div>
+      <div class="row" style="gap:6px">
+        ${chosen && cfg.showPrompt ? `<button class="btn ghost xs" data-act="page:3">Son prompt ↗</button>` : ''}
+        <button class="btn xs" data-act="sugview:wide">Göster</button>
+      </div>
+    </div>`;
+  }
+
+  const headerBar = `<div class="sug-bar">
+    <div class="sug-bar-left">
+      <span class="sug-bar-title">Sonraki adımlar</span>
+      <span class="pill num ${pinCount>0?'accent':''}">${statusText}</span>
+      <kbd title="Klavye kısayolu">Alt+1/2/3</kbd>
+      ${chosen && cfg.showPrompt ? `<button class="btn ghost xs" data-act="page:3">Son prompt ↗</button>` : ''}
+    </div>
+    <div class="sug-bar-controls">
+      <div class="seg xs" role="group" aria-label="Öneri stratejisi">
+        ${['Dengeli','Akademik','Uygulamalı'].map(st=>`<button aria-pressed="${cfg.style===st}" data-act="strategy:${st}">${st}</button>`).join('')}
+      </div>
+      <button class="btn xs" data-act="refresh-sugs" title="Sabitli olmayanları alternatif niyetlerle yenile">${ICONS.refresh}<span>Farklı öneriler</span></button>
+      <div class="seg xs" role="group" aria-label="Öneri görünümü">
+        ${[['wide','Geniş'],['compact','Kompakt'],['hidden','Gizle']].map(([k,n])=>`<button aria-pressed="${sugView===k}" data-act="sugview:${k}">${n}</button>`).join('')}
+      </div>
+    </div>
+  </div>`;
+
+  if(sugView === 'compact'){
+    const pills = ranked.map((c,i)=>`<div class="sug-pill-item ${i===0?'top-pick':''} ${animateKeys.has(c.key)?'card-pop':''}" role="button" tabindex="0" data-act="choose:${c.id}" title="${esc(c.label)} · ${esc(c.reason)}">
+      <div class="sug-pill-main">
+        <span class="sug-pill-rank num">#${i+1}</span>
+        <span class="intent-dot it-${esc(c.key)}" title="${esc(c.intent)}"></span>
+        <span class="sug-pill-text">${esc(c.label)}</span>
+      </div>
+      <div class="sug-pill-right">
+        ${cfg.showScores ? `<span class="sug-score num" style="font-size:11px">${c.score.toFixed(2)}</span>` : ''}
+        <kbd>Alt+${i+1}</kbd>
+        <button class="mini-act" data-stop="1" data-act="edit:${c.id}" title="Mesaj kutusuna aktar ve düzenle">${ICONS.edit}</button>
+        <button class="mini-act" data-stop="1" data-act="preview:${c.id}" title="Promptu önizle">${ICONS.eye}</button>
+        <button class="mini-act" data-stop="1" data-act="dismiss:${c.key}" title="Kaldır ve yerine yeni öneri getir">${ICONS.close}</button>
+      </div>
+    </div>`).join('');
+    return `${headerBar}<div class="sug-compact-list">${pills}</div>`;
+  }
+
+  // Geniş (Wide) 3-card grid
+  const cardsHTML = ranked.map((c,i)=>{
+    const vote = getVote(c.id);
+    const fbClass = !consent ? 'dim-discover' : '';
+    const fbTitleUp = !consent ? 'Geri bildirim için Davranışsal Öğrenme\'yi açın' : 'Uygun';
+    const fbTitleDown = !consent ? 'Geri bildirim için Davranışsal Öğrenme\'yi açın' : 'Uygun değil (kaldır ve değiştir)';
+    return `<div class="sug-card ${i===0?'top-pick':''} ${animateKeys.has(c.key)?'card-pop':''}" role="button" tabindex="0" data-act="choose:${c.id}" aria-label="Öneri ${i+1}: ${esc(c.label)}">
+      <div class="sug-top">
+        <div class="sug-top-badges">
+          ${intentPill(c.key)}
+          ${i===0 ? '<span class="top-pick-pill">#1 En uygun</span>' : ''}
+        </div>
+        <kbd>Alt+${i+1}</kbd>
+      </div>
+      <div class="sug-label">${esc(c.label)}</div>
+      <div class="sug-meta">
+        <div class="sug-reason">${esc(c.reason)}</div>
+        <div class="sug-format num">${esc(cfg.format)} · ~${cfg.prompt} tok</div>
+        ${sparkbarHTML(c)}
+      </div>
+      <div class="sug-foot">
+        <span class="sug-score num">${cfg.showScores ? c.score.toFixed(2) : 'Çalıştır ↗'}</span>
+        <div class="sug-actions">
+          <button class="mini-act" data-stop="1" data-act="edit:${c.id}" title="Mesaj kutusuna aktar ve düzenle">${ICONS.edit}</button>
+          <button class="mini-act ${c.pinned?'active-pin':''}" data-stop="1" data-act="pin:${c.key}" title="${c.pinned?'Sabitlemeyi kaldır':'Bu öneriyi sabitle'}">${ICONS.pin}</button>
+          <button class="mini-act" data-stop="1" data-act="preview:${c.id}" title="Genişletilmiş promptu önizle">${ICONS.eye}</button>
+          <button class="mini-act ${fbClass} ${vote==='like'?'voted':''}" data-stop="1" data-act="like:${c.id}" title="${fbTitleUp}" ${consent&&vote?'disabled':''}>${ICONS.thumbUp}</button>
+          <button class="mini-act ${fbClass} ${vote==='dislike'?'voted':''}" data-stop="1" data-act="dislike:${c.id}" title="${fbTitleDown}" ${consent&&vote?'disabled':''}>${ICONS.thumbDown}</button>
+          <button class="mini-act" data-stop="1" data-act="dismiss:${c.key}" title="Kaldır ve yerine yeni öneri getir">${ICONS.close}</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `${headerBar}<div class="sug-grid">${cardsHTML}</div>`;
+}
+
+/* ---------------- Render Pages ---------------- */
+function renderChatPage(){
+  const ranked = cards();
+  const historyHTML = history.length
+    ? history.map(r => r.role === 'user'
+        ? `<div class="msg-user">${esc(r.text)}</div>`
+        : `<div class="msg-assistant"><div class="msg-head">INTENTFLOW · DEMO YANIT</div>${esc(r.text)}</div>`
+      ).join('')
+    : `<div class="empty-state">
+        <div class="empty-icon">${ICONS.chat}</div>
+        <h2>Yeni konuşma hazır</h2>
+        <p>Bir konu yazın veya aşağıdaki örneklerden birine tıklayarak niyet analizi ve adaptif öneri akışını başlatın.</p>
+        <div class="starter-grid">
+          ${STARTERS.map((s,i)=>`<button class="starter-chip" data-act="starter:${i}"><strong>${esc(s.title)}</strong><small>${esc(s.sub)}</small></button>`).join('')}
+        </div>
+      </div>`;
+
+  return `<div class="chat-layout ${inspectorOpen?'':'inspector-closed'}">
+    <section class="chat-column">
+      <div class="chat-toolbar">
+        <div class="row">
+          <span class="pill accent">${esc(modelName())} · ${esc(cfg.backend)}</span>
+          <span class="pill ${consent?'ok':''}">Öğrenme: ${consent?'Açık':'Kapalı'}</span>
+          ${history.length ? intentPill(infer(query)) : ''}
+        </div>
+        <div class="row">
+          <button class="btn sm" data-act="new">${ICONS.plus} Yeni konuşma</button>
+        </div>
+      </div>
+      <div class="chat-history" id="chatHistory">
+        <div class="chat-inner">${historyHTML}</div>
+      </div>
+      <div class="chat-dock">
+        <div class="chat-dock-inner">
+          ${renderSuggestionsSection(ranked)}
+          <div class="composer-box">
+            <textarea id="queryInput" rows="1" aria-label="Sorgu" placeholder="Bir konu veya soru yazın... (Gönder: Enter · Yeni satır: Shift+Enter)">${esc(composerDraft)}</textarea>
+            <button class="btn primary" data-act="send">${ICONS.send}<span>Gönder</span></button>
+          </div>
+          <div class="composer-meta">
+            <span>Yerel HTML tasarım prototipi v3 · Gerçek inference çalıştırılmaz</span>
+            <span class="num" id="charCount">${composerDraft.length} / 3000</span>
+          </div>
+        </div>
+      </div>
+    </section>
+    ${inspectorOpen ? renderInspector() : ''}
+  </div>`;
+}
+
+function renderStandardPage(){
+  let h = '';
+  if(page === 1){
+    const intent = infer(query);
+    const conf = intent === 'clarify' ? .55 : .75;
+    const final = conf >= cfg.threshold ? intent : 'clarify';
+    const used = history.slice(-2 * cfg.history);
+    h = `
+      <div class="tiles-3">
+        ${tile('Bağlam bütçesi', cfg.context + ' tok', 'Yapılandırma sınırı')}
+        <div class="panel"><small>Tahmini niyet</small><div style="margin:9px 0 6px">${intentPill(final)}</div><small>Regex demo kuralı</small></div>
+        <div class="panel"><small>Sonraki niyet tahmini</small><div style="margin:9px 0 6px">${intentPill(trans[final])}</div><small>Geçiş haritası (heuristic)</small></div>
+      </div>
+      <div class="panel">
+        <div class="spread" style="margin-bottom:10px">
+          <h3>Context Snapshot</h3>
+          <span class="pill num">${used.length} mesaj · ${cfg.history} tur sınırı</span>
+        </div>
+        <pre class="codebox">${esc(used.map(r=>`${r.role}: ${r.text}`).join('\n') || 'Henüz konuşma geçmişi yok.')}</pre>
+        <small style="display:block;margin-top:8px">Gerçek tokenizer bağlı olmadığı için token sayımı yapılmadı.</small>
+      </div>
+      <div class="panel">
+        <div class="spread" style="margin-bottom:8px">
+          <h3>Niyet Güven Eşiği</h3>
+          <span class="pill ${conf<cfg.threshold?'warn':'ok'}">${conf<cfg.threshold ? 'Fallback niyet' : 'Eşik karşılandı'}</span>
+        </div>
+        <div class="spread num"><small>Temsili skor</small><b>${conf.toFixed(2)} / Eşik ${cfg.threshold.toFixed(2)}</b></div>
+        ${bar(conf, conf < cfg.threshold ? 'warn' : '')}
+        <div style="margin-top:12px"><button class="btn" data-act="settings:1">Bağlam ayarlarını düzenle</button></div>
+      </div>`;
+  }
+  else if(page === 2){
+    const ranked = cards();
+    h = `
+      <div class="tiles-3">
+        ${tile('Aktif aday', ranked.length, `Strateji: ${cfg.style}`)}
+        ${tile('Ranking motoru', 'v1', 'Normalize ağırlıklı demo')}
+        <div class="panel"><small>Davranışsal öğrenme</small><div class="metric">${consent?'Açık':'Kapalı'}</div><button class="btn sm" style="margin-top:6px" data-act="consent">${consent?'Kapat':'Etkinleştir'}</button></div>
+      </div>
+      <div class="panel">
+        <div class="spread" style="margin-bottom:6px"><h3>Aktif Ağırlıklar</h3><button class="btn sm" data-act="settings:3">Ağırlıkları özelleştir</button></div>
+        ${weightsWidgetHTML(cfg)}
+      </div>
+      ${ranked.length ? ranked.map((c,i)=>{
+        const vote = getVote(c.id);
+        return `<div class="panel">
+          <div class="spread" style="margin-bottom:6px">
+            <div class="row"><h3>#${i+1} · ${esc(c.label)}</h3>${intentPill(c.key)}${c.pinned?'<span class="pill accent">Sabitli</span>':''}</div>
+            <b class="num" style="font-size:18px;color:var(--accent)">${c.score.toFixed(3)}</b>
+          </div>
+          <small style="color:var(--accent-strong);display:block;margin-bottom:8px">${esc(c.reason)}</small>
+          <div class="tiles-2" style="margin:10px 0 14px">
+            ${['Bağlam uygunluğu','Niyet uygunluğu','Öğrenilmiş tercih','Yenilik'].map((s,j)=>`<div>
+              <div class="spread num"><small>${s}</small><small><b>${c.parts[j].toFixed(2)}</b></small></div>
+              ${bar(c.parts[j])}
+            </div>`).join('')}
+          </div>
+          <div class="spread">
+            <div class="row">
+              <button class="btn primary" data-act="choose:${c.id}">Öneriyi çalıştır</button>
+              <button class="btn" data-act="edit:${c.id}">${ICONS.edit} Taslağa aktar</button>
+              <button class="btn" data-act="preview-and-goto:${c.id}">${ICONS.eye} Promptu incele</button>
+            </div>
+            <div class="row">
+              <button class="btn sm ${vote==='like'?'active-toggle':''}" data-act="like:${c.id}" ${consent&&vote?'disabled':''}>${ICONS.thumbUp} Uygun</button>
+              <button class="btn sm ${vote==='dislike'?'active-toggle':''}" data-act="dislike:${c.id}" ${consent&&vote?'disabled':''}>${ICONS.thumbDown} Uygun değil</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('') : '<div class="panel"><small>Aday önerileri görmek için sohbet ekranından bir sorgu gönderin.</small></div>'}`;
+  }
+  else if(page === 3){
+    const target = chosen || previewPromptCard;
+    h = target ? `
+      <div class="panel spread">
+        <div>
+          <small>${target.isPreview ? 'ÖNİZLENEN ÖNERİ' : 'SON GENİŞLETİLEN SORGU'}</small>
+          <h2 style="font-size:19px;margin:4px 0 6px">${esc(target.label)}</h2>
+          <div class="row">${intentPill(target.key)}<span class="pill num">${target.prompt.length} karakter · ${esc(target.model)}</span></div>
+        </div>
+        <div class="row">
+          <div class="seg">
+            <button aria-pressed="${promptViewMode==='structured'}" data-act="pview:structured">Yapılandırılmış</button>
+            <button aria-pressed="${promptViewMode==='raw'}" data-act="pview:raw">Ham (expand.v1)</button>
+          </div>
+          <button class="btn primary" data-act="copy-main-prompt">${ICONS.copy} Kopyala</button>
+          <button class="btn" data-act="page:0">Sohbete dön</button>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="spread" style="margin-bottom:12px"><h3>Dynamic Prompt Expansion · expand.v1</h3><small>6 yapısal blok</small></div>
+        ${promptViewMode === 'structured'
+          ? `<div class="prompt-sections">${target.partsData.map(sec=>`<div class="psec"><div class="psec-title">${esc(sec.title)}</div><div class="psec-body">${esc(sec.body)}</div></div>`).join('')}</div>`
+          : `<pre class="codebox">${esc(target.prompt)}</pre>`}
+      </div>
+    ` : `<div class="panel spread">
+      <div><h3>Henüz bir öneri seçilmedi</h3><small>Sohbet ekranındaki önerilerden birini çalıştırın veya önizleyin.</small></div>
+      <button class="btn primary" data-act="page:0">Sohbete git</button>
+    </div>`;
+    h += `
+      <div class="tiles-3">
+        ${tile('Prompt token sınırı', cfg.prompt, 'Gerçek tokenizer sayımı yok')}
+        ${tile('Yanıt dili', cfg.language, cfg.format)}
+        ${tile('Aktif şablon', 'expand.v1', 'Deterministik blok yapısı')}
+      </div>
+      <div><button class="btn" data-act="settings:2">Prompt ayarlarını düzenle</button></div>`;
+  }
+  else if(page === 4){
+    const current = events.filter(e => e.epoch === epoch);
+    h = `
+      <div class="panel spread">
+        <div>
+          <h3>Davranışsal Öğrenme (Oturum İçi Demo)</h3>
+          <small>Açık rızayla gösterim, tıklama ve geri bildirimleri toplar. Model ağırlıkları değiştirilmez; yeni konuşma açıldığında tercihiniz korunur.</small>
+        </div>
+        <button class="btn ${consent?'':'primary'}" data-act="consent">${consent?'Öğrenmeyi kapat':'Öğrenmeyi etkinleştir'}</button>
+      </div>
+      <div class="tiles-3">
+        ${tile('Gösterim', current.filter(e=>e.type==='impression').length, 'Mevcut dönem')}
+        ${tile('Tıklama + Beğeni', current.filter(e=>e.type==='click'||e.type==='like').length, 'Olumlu sinyal')}
+        ${tile('Aktif dönem (Epoch)', epoch, `Min gözlem: ${cfg.minObservations}`)}
+      </div>
+      <div class="panel">
+        <h3>Niyet Gruplarına Göre Tercihler</h3>
+        ${Object.keys(groups).map(k=>{
+          const s = stats(k);
+          const pos = s.clicks + s.likes;
+          return `<div class="line spread">
+            <div class="row">${intentPill(k)}</div>
+            <small class="num">${s.impressions} gösterim · <b style="color:var(--ok)">${pos} olumlu</b> · <b style="color:var(--danger)">${s.dislikes} olumsuz</b></small>
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="panel">
+        <div class="spread" style="margin-bottom:8px"><h3>Olay Geçmişi</h3><small class="num">Son 15 kayıt</small></div>
+        ${current.length ? `<table><thead><tr><th>Zaman</th><th>Niyet</th><th>Olay</th></tr></thead><tbody class="num">${current.slice(-15).reverse().map(e=>`<tr><td>${esc(e.time)}</td><td>${intentPill(e.key)}</td><td><span class="pill">${esc(e.type)}</span></td></tr>`).join('')}</tbody></table>` : '<small>Henüz kaydedilmiş olay yok. Öğrenmeyi etkinleştirip sohbet önerilerini deneyin.</small>'}
+      </div>
+      <div class="row">
+        <button class="btn danger" data-act="reset">Öğrenme dönemini sıfırla</button>
+        <button class="btn" data-act="export-events">${ICONS.download} Olayları JSON indir</button>
+        <button class="btn" data-act="settings:4">Öğrenme ayarları</button>
+      </div>`;
+  }
+  else if(page === 5){
+    h = `
+      <div class="tiles-3">
+        ${tile('Inference Backend', cfg.backend, 'Seçili profil')}
+        ${tile('Runtime Context', cfg.nCtx, 'Token kapasitesi')}
+        ${tile('GPU Katmanı', cfg.gpuLayers === -1 ? 'Tümü (-1)' : cfg.gpuLayers, `${cfg.threads} CPU iş parçacığı`)}
+      </div>
+      <div class="panel">
+        <h3>Servis ve Bileşen Durumu</h3>
+        ${['Yerel LLM (llama.cpp / GGUF)','FastAPI Sunucusu','SQLite Bellek Deposu','Streamlit Arayüzü','Native Ağ İzolasyonu'].map(n=>`<div class="line spread"><span>${n}</span><span class="pill warn">Doğrulanmadı (Prototip)</span></div>`).join('')}
+      </div>
+      <div class="tiles-3">
+        ${['P95 Gecikme','Peak VRAM','Token / sn','Peak RAM','Hit@3','MRR'].map(n=>tile(n, '—', 'Gerçek ölçüm yok')).join('')}
+      </div>
+      <div class="panel">
+        <h3>Kaynak Bütçesi Dağılımı</h3>
+        ${budgetWidgetHTML(cfg)}
+        <small style="display:block;margin-top:8px">Bu değerler aktif yapılandırma sınırlarını yansıtır; canlı bellek ölçümü değildir.</small>
+      </div>`;
+  }
+  else if(page === 6){
+    h = `
+      <div class="panel spread">
+        <div>
+          <small>AKTİF MODEL PROFİLİ</small>
+          <h2 style="font-size:20px;margin:4px 0">${esc(modelName(cfg))}</h2>
+          <small class="num">${esc(cfg.path)} · ${esc(cfg.backend)}</small>
+        </div>
+        <span class="pill warn">Dosya yüklenmedi · Demo profili</span>
+      </div>
+      <div class="tiles-2">
+        ${profiles.map(p=>`<div class="panel ${draft.model===p.id?'active-model':''}">
+          <div class="spread"><span class="pill num">${p.size} · GGUF</span>${cfg.model===p.id?'<span class="pill ok">Aktif</span>':''}</div>
+          <h3 style="margin-top:10px">${esc(p.name)}</h3>
+          <small style="display:block;margin-bottom:12px">${esc(p.note)}</small>
+          <button class="btn ${draft.model===p.id?'primary':''}" data-act="model:${p.id}">${draft.model===p.id?'Taslakta seçili':'Profili seç'}</button>
+        </div>`).join('')}
+      </div>
+      <div class="panel">
+        <h3>Model Yapılandırması</h3>
+        ${draft.model === 'custom' ? fieldInput('customName', 'Özel model adı') : ''}
+        ${fieldInput('path', 'Yerel GGUF dosya yolu', 'text', 'models/ornek-model.gguf')}
+        ${fieldInput('checksum', 'Beklenen SHA-256 (isteğe bağlı, 64 hex karakter)', 'text', '64 karakterlik hex özeti...')}
+        <div class="tiles-2">
+          ${fieldSelect('backend', 'Inference backend', ['CPU','CUDA'])}
+          ${fieldRange('threads', 'CPU iş parçacığı', 1, 24)}
+        </div>
+        ${fieldRange('gpuLayers', 'GPU katmanları', -1, 64, 1, '-1: tüm katmanları GPU\'ya yükle (CPU modunda 0 olur)')}
+        <div class="row" style="margin-top:14px">
+          <button class="btn primary" data-act="save">Model profilini uygula</button>
+          <small>Dosya yükleme veya checksum doğrulaması yapılmaz. Alternatif modeller gerçek repo için ayrı kabul gerektirir.</small>
+        </div>
+      </div>`;
+  }
+  else if(page === 7){
+    const tabNames = ['Inference','Bağlam','Öneri ve prompt','Ranking','Öğrenme','Görünüm'];
+    let tabHTML = '';
+    if(settingsTab === 0){
+      tabHTML = `<h3>Üretim Parametreleri</h3>
+        <div class="tiles-2">
+          ${fieldRange('temperature','Temperature',0,2,.05)}
+          ${fieldRange('topP','Top-P',.05,1,.05)}
+        </div>
+        <div class="tiles-2">
+          ${fieldInput('seed','Seed (deterministik üretim)','number')}
+          ${fieldSelect('backend','Çalışma modu',['CPU','CUDA'])}
+        </div>
+        <div class="tiles-2">
+          ${fieldRange('threads','CPU threads',1,24)}
+          ${fieldRange('gpuLayers','GPU layers',-1,64,1,'-1: tüm katmanlar')}
+        </div>`;
+    }else if(settingsTab === 1){
+      tabHTML = `<h3>Context Intelligence</h3>
+        ${budgetWidgetHTML(draft)}
+        ${fieldRange('nCtx','Runtime context kapasitesi (nCtx)',1024,16384,512)}
+        <div class="tiles-2">
+          ${fieldRange('context','Maksimum girdi bağlamı',256,8192,256)}
+          ${fieldRange('response','Maksimum yanıt tokenı',128,2048,128)}
+        </div>
+        <div class="tiles-2">
+          ${fieldRange('history','Demo geçmiş tur sayısı',1,10)}
+          ${fieldRange('threshold','Niyet güven eşiği',0,1,.05)}
+        </div>`;
+    }else if(settingsTab === 2){
+      tabHTML = `<h3>Next Query Generation & Prompt Expansion</h3>
+        <p style="margin-bottom:12px"><span class="pill accent">Takip önerisi sayısı: 3 (sabit)</span></p>
+        <div class="tiles-2">
+          ${fieldSelect('style','Öneri stratejisi',['Dengeli','Akademik','Uygulamalı'])}
+          ${fieldSelect('language','Yanıt dili',['Türkçe','English','Kullanıcının dili'])}
+        </div>
+        ${fieldSelect('format','Çıktı biçimi',['Yapılandırılmış açıklama','Adım adım çözüm','Karşılaştırmalı tablo','Kısa özet','Ayrıntılı teknik açıklama'])}
+        <div class="tiles-2">
+          ${fieldRange('suggestion','Öneri çıktı bütçesi',64,512,64)}
+          ${fieldRange('prompt','Prompt bütçesi',128,2048,128)}
+        </div>
+        ${fieldRange('retries','Retry sayısı (taslak)',0,2)}
+        ${fieldCheck('fallback','Bağlamsal fallback','Runtime bağlantısı gerektirir.')}`;
+    }else if(settingsTab === 3){
+      tabHTML = `<h3>Adaptive Ranking Ağırlıkları</h3>
+        ${weightsWidgetHTML(draft)}
+        <div class="tiles-2">
+          ${fieldRange('relevance','Bağlam uygunluğu',0,100)}
+          ${fieldRange('affinity','Niyet uygunluğu',0,100)}
+        </div>
+        <div class="tiles-2">
+          ${fieldRange('learned','Geçmiş davranış (öğrenme)',0,100)}
+          ${fieldRange('novelty','Yenilik',0,100)}
+        </div>`;
+    }else if(settingsTab === 4){
+      tabHTML = `<h3>Behavioral Learning</h3>
+        <div class="tiles-2">
+          ${fieldRange('minObservations','Minimum gözlem eşiği',1,20)}
+          ${fieldRange('smoothing','Laplace / öncül gücü (smoothing)',1,20)}
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn ${consent?'':'primary'}" data-act="consent">${consent?'Öğrenmeyi kapat':'Öğrenmeyi etkinleştir'}</button>
+          <small>Durum: ${consent?'Etkin':'Kapalı'}</small>
+        </div>`;
+    }else if(settingsTab === 5){
+      tabHTML = `<h3>Görünüm ve Arayüz Tercihleri</h3>
+        <small style="display:block;margin-bottom:14px">Bu sekmedeki tüm değişiklikler anında uygulanır ve tarayıcınızda (localStorage) saklanır.</small>
+        <div class="field"><label class="flabel">Renk teması</label>${themeButtons()}</div>
+        <div class="field"><label class="flabel">Sonraki adımlar varsayılan görünümü</label>
+          <div class="seg">${[['wide','Geniş kartlar'],['compact','Kompakt çipler'],['hidden','Gizli']].map(([k,n])=>`<button aria-pressed="${sugView===k}" data-act="sugview:${k}">${n}</button>`).join('')}</div>
+        </div>
+        ${fieldCheck('showScores','Sohbet öneri kartlarında sayısal skorları göster','Kapalıyken kartlarda yalnızca aksiyon etiketi görünür.', true)}
+        ${fieldCheck('showPrompt','Sohbette "Son prompt" kısayolunu göster','Çalıştırılan son öneri için hızlı geçiş bağlantısı.', true)}`;
+    }
+    h = `
+      <div class="tabs">${tabNames.map((n,i)=>`<button class="tab ${settingsTab===i?'active':''}" data-act="tab:${i}">${n}</button>`).join('')}</div>
+      <div class="panel">${tabHTML}</div>
+      <div class="spread">
+        <div class="row">
+          <button class="btn primary" data-act="save">Ayarları kaydet ve uygula</button>
+          <button class="btn" data-act="defaults">Varsayılanları taslağa yükle</button>
+        </div>
+        <button class="btn" data-act="export-config">${ICONS.download} Aktif ayarları JSON indir</button>
+      </div>
+      <div class="panel">
+        <div class="spread" style="margin-bottom:8px"><h3>Aktif Yapılandırma (JSON)</h3><span class="pill">TELEMETRY_ENABLED: false</span></div>
+        <pre class="codebox">${esc(JSON.stringify({...cfg, NUM_SUGGESTIONS:3, TELEMETRY_ENABLED:false}, null, 2))}</pre>
+      </div>`;
+  }
+
+  return `<div class="content-scroll"><div class="page-container">
+    ${h}
+    <footer class="footer-note">IntentFlow · ACPQE-2B · Yerel HTML tasarım prototipi v3 · Ağ bağlantısı gerektirmez. Gerçek model ve üretim entegrasyonu yok.</footer>
+  </div></div>`;
+}
+
+/* ---------------- Dirty Bar & Command Palette ---------------- */
+function renderDirtyBar(){
+  const mount = document.getElementById('dirtyMount');
+  const changes = changedKeys(DRAFT_KEYS);
+  if(!changes.length || (page !== 6 && page !== 7)){
+    mount.innerHTML = '';
+    return;
+  }
+  const err = validate(draft);
+  mount.innerHTML = `<div class="dirty-bar" role="region" aria-label="Kaydedilmemiş değişiklikler">
+    <div>
+      <strong style="font-size:13px;color:${err?'var(--danger)':'var(--warn)'}">${err ? 'Doğrulama uyarısı' : `${changes.length} ayar değiştirildi · Kaydedilmedi`}</strong>
+      <small style="display:block">${esc(err || 'Değişikliklerin demo oturumuna yansıması için uygulayın.')}</small>
+    </div>
+    <div class="row">
+      <button class="btn sm" data-act="discard">Vazgeç</button>
+      <button class="btn sm primary" data-act="save" ${err?'disabled':''}>Kaydet ve uygula</button>
+    </div>
+  </div>`;
+}
+
+function getCommands(){
+  const list = [
+    ...PAGES.map(p => ({id:`page:${p.id}`, title:p.title, sub:p.code, act:()=>{ page=p.id; }})),
+    {id:'new', title:'Yeni konuşma başlat', sub:'Sohbeti temizle (rızayı koru)', act:()=> startNewChat()},
+    {id:'inspector', title:inspectorOpen ? 'Canlı Inspector panelini kapat' : 'Canlı Inspector panelini aç', sub:'P01 · M01–M05', act:()=>{ page=0; inspectorOpen=!inspectorOpen; savePref('inspectorOpen', inspectorOpen); }},
+    {id:'st-bal', title:'Öneri stratejisi: Dengeli', sub:'Sonraki adımlar', act:()=> setStrategyInline('Dengeli')},
+    {id:'st-aca', title:'Öneri stratejisi: Akademik', sub:'Sonraki adımlar', act:()=> setStrategyInline('Akademik')},
+    {id:'st-app', title:'Öneri stratejisi: Uygulamalı', sub:'Sonraki adımlar', act:()=> setStrategyInline('Uygulamalı')},
+    {id:'sv-wide', title:'Öneri görünümü: Geniş kartlar', sub:'Görünüm', act:()=> setSugView('wide')},
+    {id:'sv-comp', title:'Öneri görünümü: Kompakt çipler', sub:'Görünüm', act:()=> setSugView('compact')},
+    {id:'sv-hide', title:'Öneri görünümü: Gizle', sub:'Görünüm', act:()=> setSugView('hidden')},
+    {id:'consent', title:consent ? 'Davranışsal öğrenmeyi kapat' : 'Davranışsal öğrenmeyi etkinleştir', sub:'M06 · Oturum içi', act:()=> toggleConsent()},
+    {id:'t-dark', title:'Temayı Gece yap', sub:'Görünüm', act:()=> applyTheme('dark')},
+    {id:'t-light', title:'Temayı Gündüz yap', sub:'Görünüm', act:()=> applyTheme('light')},
+    {id:'t-auto', title:'Temayı Sistem yap', sub:'Görünüm', act:()=> applyTheme('auto')},
+    {id:'exp-cfg', title:'Aktif ayarları JSON olarak indir', sub:'Dışa aktarma', act:()=> downloadJSON('intentflow-config-demo.json', {kind:'prototype_configuration_not_runtime_config', ...cfg, NUM_SUGGESTIONS:3, TELEMETRY_ENABLED:false})},
+    {id:'exp-ev', title:'Davranışsal olayları JSON indir', sub:'Dışa aktarma', act:()=> downloadJSON('intentflow-events-demo.json', {kind:'prototype_events', events})}
+  ];
+  const q = cmdQuery.trim().toLocaleLowerCase('tr');
+  if(!q) return list;
+  return list.filter(item => (item.title + ' ' + item.sub).toLocaleLowerCase('tr').includes(q));
+}
+function renderCmd(){
+  const mount = document.getElementById('cmdMount');
+  if(!cmdOpen){ mount.innerHTML = ''; return; }
+  const items = getCommands();
+  if(cmdIdx >= items.length) cmdIdx = Math.max(0, items.length - 1);
+  mount.innerHTML = `<div class="modal-backdrop" id="cmdBackdrop">
+    <div class="cmd-modal" role="dialog" aria-modal="true" aria-label="Hızlı komut paleti">
+      <div class="cmd-input-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="cmdInput" placeholder="Ekran, strateji veya aksiyon ara..." value="${esc(cmdQuery)}" autocomplete="off">
+        <kbd>Esc</kbd>
+      </div>
+      <div class="cmd-list">
+        ${items.length ? items.map((it,i)=>`<button class="cmd-item ${i===cmdIdx?'selected':''}" data-cmd-idx="${i}">
+          <span>${esc(it.title)}</span><small>${esc(it.sub)}</small>
+        </button>`).join('') : '<div style="padding:18px;text-align:center"><small>Eşleşen komut bulunamadı.</small></div>'}
+      </div>
+      <div class="cmd-footer"><span>↑↓ Gezin · Enter Çalıştır</span><span>IntentFlow Studio v3</span></div>
+    </div>
+  </div>`;
+  const inp = document.getElementById('cmdInput');
+  if(inp){ inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+}
+
+/* ---------------- Actions ---------------- */
+function startNewChat(){
+  history = [];
+  chosen = null;
+  previewPromptCard = null;
+  topic = 'Yeni konu';
+  query = '';
+  turn++;
+  resetTurnSuggestions();
+  page = 0;
+  toast('Yeni konuşma başlatıldı (öğrenme ve görünüm tercihleriniz korundu).', 'info');
+}
+function toggleConsent(){
+  consent = !consent;
+  epoch++;
+  if(consent) offer();
+  toast(consent ? 'Davranışsal öğrenme etkinleştirildi.' : 'Davranışsal öğrenme kapatıldı.', 'info');
+}
+function sendQuery(textOverride){
+  const el = document.getElementById('queryInput');
+  const raw = (textOverride !== undefined ? textOverride : (el ? el.value : '')).trim();
+  if(!raw) return;
+  query = raw.slice(0, 3000);
+  topic = query.replace(/[?!.]+$/, '').split(/\s+/).slice(0, 7).join(' ').slice(0, 90);
+  history.push(
+    {role:'user', text:query},
+    {role:'assistant', text:'[Prototip] Sorgu alındı. Gerçek LLM yanıtı yerine bağlama ve tahmini niyete göre 3 demo takip önerisi oluşturuldu.'}
+  );
+  chosen = null;
+  previewPromptCard = null;
+  composerDraft = '';
+  turn++;
+  resetTurnSuggestions();
+  offer();
+  render();
+}
+
+function autoResizeComposer(el){
+  if(!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+}
+
+/* ---------------- Main Render ---------------- */
+function render(){
+  renderChrome();
+  document.getElementById('stage').innerHTML = page === 0 ? renderChatPage() : renderStandardPage();
+  renderDirtyBar();
+  renderCmd();
+
+  const ch = document.getElementById('chatHistory');
+  if(ch) ch.scrollTop = ch.scrollHeight;
+  const qi = document.getElementById('queryInput');
+  if(qi) autoResizeComposer(qi);
+}
+
+/* ---------------- Event Listeners ---------------- */
+document.addEventListener('input', e => {
+  if(e.target.id === 'cmdInput'){
+    cmdQuery = e.target.value; cmdIdx = 0; renderCmd(); return;
+  }
+  if(e.target.id === 'queryInput'){
+    composerDraft = e.target.value;
+    autoResizeComposer(e.target);
+    const cc = document.getElementById('charCount');
+    if(cc) cc.textContent = `${composerDraft.length} / 3000`;
+    return;
+  }
+  const inst = e.target.dataset.instant;
+  if(inst){
+    cfg[inst] = draft[inst] = e.target.checked;
+    savePref(inst, cfg[inst]);
+    toast('Görünüm tercihi anında uygulandı.', 'ok');
+    return;
+  }
+  const k = e.target.dataset.field;
+  if(!k) return;
+  draft[k] = e.target.type === 'checkbox'
+    ? e.target.checked
+    : ['range','number'].includes(e.target.type)
+      ? Number(e.target.value)
+      : e.target.value;
+
+  const out = document.getElementById('v-' + k);
+  if(out) out.textContent = draft[k];
+
+  const lb = document.getElementById('liveBudgetBox');
+  if(lb && ['nCtx','context','response','prompt','suggestion'].includes(k)){
+    lb.outerHTML = budgetWidgetHTML(draft);
+  }
+  const lw = document.getElementById('liveWeightsBox');
+  if(lw && ['relevance','affinity','learned','novelty'].includes(k)){
+    lw.outerHTML = weightsWidgetHTML(draft);
+  }
+  renderChrome();
+  renderDirtyBar();
+});
+
+document.addEventListener('click', e => {
+  if(e.target.id === 'drawerBackdrop'){ document.body.classList.remove('nav-open'); return; }
+  if(e.target.id === 'cmdBackdrop'){ cmdOpen = false; renderCmd(); return; }
+  const cmdBtn = e.target.closest('[data-cmd-idx]');
+  if(cmdBtn){
+    const items = getCommands();
+    const it = items[Number(cmdBtn.dataset.cmdIdx)];
+    cmdOpen = false;
+    if(it) it.act();
+    render();
+    return;
+  }
+  if(protoPopoverOpen && !e.target.closest('.proto-wrap')){
+    protoPopoverOpen = false; renderChrome();
+  }
+
+  const target = e.target.closest('[data-act], [data-page]');
+  if(!target) return;
+  if(target.dataset.stop) e.stopPropagation();
+
+  if(target.dataset.page !== undefined){
+    page = Number(target.dataset.page);
+    document.body.classList.remove('nav-open');
+    render();
+    return;
+  }
+
+  const a = target.dataset.act;
+  if(!a) return;
+
+  if(a === 'open-drawer'){ document.body.classList.add('nav-open'); return; }
+  if(a === 'close-drawer'){ document.body.classList.remove('nav-open'); return; }
+  if(a === 'open-cmd'){ cmdOpen = true; cmdQuery = ''; cmdIdx = 0; renderCmd(); return; }
+  if(a === 'toggle-proto'){ protoPopoverOpen = !protoPopoverOpen; renderChrome(); return; }
+  if(a === 'toggle-inspector'){ inspectorOpen = !inspectorOpen; savePref('inspectorOpen', inspectorOpen); render(); return; }
+  if(a.startsWith('ins-tab:')){ inspectorTab = Number(a.split(':')[1]); render(); return; }
+  if(a.startsWith('theme:')){ applyTheme(a.split(':')[1]); render(); return; }
+  if(a.startsWith('page:')){ page = Number(a.split(':')[1]); document.body.classList.remove('nav-open'); render(); return; }
+  if(a.startsWith('settings:')){ page = 7; settingsTab = Number(a.split(':')[1]); render(); return; }
+  if(a.startsWith('tab:')){ settingsTab = Number(a.split(':')[1]); render(); return; }
+  if(a.startsWith('pview:')){ promptViewMode = a.split(':')[1]; render(); return; }
+  if(a.startsWith('starter:')){ sendQuery(STARTERS[Number(a.split(':')[1])].title); return; }
+
+  /* v3 Suggestions Control Actions */
+  if(a.startsWith('strategy:')){ setStrategyInline(a.split(':')[1]); return; }
+  if(a === 'refresh-sugs'){ refreshSuggestions(); return; }
+  if(a.startsWith('sugview:')){ setSugView(a.split(':')[1]); return; }
+  if(a.startsWith('edit:')){ editCardToDraft(a.slice(5)); return; }
+  if(a.startsWith('pin:')){ togglePin(a.slice(4)); return; }
+  if(a.startsWith('dismiss:')){ dismissAndSwap(a.slice(8)); return; }
+
+  if(a.startsWith('model:')){
+    const p = profiles.find(x => x.id === a.split(':')[1]);
+    if(p){ draft.model = p.id; draft.path = p.path; draft.checksum = ''; toast(`${p.name} taslağa seçildi.`, 'info'); render(); }
+    return;
+  }
+  if(a.startsWith('choose:')){ selectCard(a.slice(7)); return; }
+  if(a.startsWith('preview:')){ previewCardPrompt(a.slice(8)); return; }
+  if(a.startsWith('preview-and-goto:')){
+    const c = cards().find(x => x.id === a.slice(17));
+    if(c){
+      previewPromptCard = {...c, prompt:makePrompt(c), partsData:buildPromptParts(c), model:modelName(), isPreview:true};
+      page = 3; render();
+    }
+    return;
+  }
+  if(a.startsWith('like:') || a.startsWith('dislike:')){
+    const [type, id] = a.split(':');
+    voteCard(type, id);
+    return;
+  }
+  if(a === 'copy-inspector-prompt'){
+    const obj = previewPromptCard || chosen;
+    if(obj) copyText(obj.prompt);
+    return;
+  }
+  if(a === 'copy-main-prompt'){
+    const obj = chosen || previewPromptCard;
+    if(obj) copyText(obj.prompt);
+    return;
+  }
+  if(a === 'consent'){ toggleConsent(); render(); return; }
+  if(a === 'reset'){ epoch++; if(consent) offer(); toast('Yeni öğrenme dönemi (epoch) başlatıldı.', 'ok'); render(); return; }
+  if(a === 'defaults'){
+    const ss = cfg.showScores, sp = cfg.showPrompt;
+    draft = clone(defaults); draft.showScores = ss; draft.showPrompt = sp;
+    toast('Varsayılan ayarlar taslağa yüklendi; uygulamak için kaydedin.', 'info');
+    render(); return;
+  }
+  if(a === 'discard'){ discardDraft(); return; }
+  if(a === 'save'){ saveDraft(); return; }
+  if(a === 'export-config'){
+    downloadJSON('intentflow-config-demo.json', {kind:'prototype_configuration_not_runtime_config', ...cfg, NUM_SUGGESTIONS:3, TELEMETRY_ENABLED:false});
+    return;
+  }
+  if(a === 'export-events'){
+    downloadJSON('intentflow-events-demo.json', {kind:'prototype_events', events});
+    return;
+  }
+  if(a === 'new'){ startNewChat(); render(); return; }
+  if(a === 'send'){ sendQuery(); return; }
+});
+
+/* Keyboard Shortcuts */
+document.addEventListener('keydown', e => {
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k'){
+    e.preventDefault();
+    cmdOpen = !cmdOpen; cmdQuery = ''; cmdIdx = 0; renderCmd(); return;
+  }
+  if(cmdOpen){
+    const items = getCommands();
+    if(e.key === 'Escape'){ cmdOpen = false; renderCmd(); return; }
+    if(e.key === 'ArrowDown'){ e.preventDefault(); cmdIdx = (cmdIdx + 1) % Math.max(items.length, 1); renderCmd(); return; }
+    if(e.key === 'ArrowUp'){ e.preventDefault(); cmdIdx = (cmdIdx - 1 + Math.max(items.length, 1)) % Math.max(items.length, 1); renderCmd(); return; }
+    if(e.key === 'Enter' && items[cmdIdx]){ e.preventDefault(); const it = items[cmdIdx]; cmdOpen = false; it.act(); render(); return; }
+    return;
+  }
+  if(e.key === 'Escape' && protoPopoverOpen){
+    protoPopoverOpen = false; renderChrome(); return;
+  }
+  if(e.target.id === 'queryInput' && e.key === 'Enter' && !e.shiftKey){
+    e.preventDefault(); sendQuery(); return;
+  }
+  if((e.target.classList.contains('sug-card') || e.target.classList.contains('sug-pill-item')) && (e.key === 'Enter' || e.key === ' ')){
+    e.preventDefault(); selectCard(e.target.dataset.act.slice(7)); return;
+  }
+  if(page === 0 && e.altKey && ['1','2','3'].includes(e.key)){
+    const ranked = cards();
+    const c = ranked[Number(e.key) - 1];
+    if(c){ e.preventDefault(); selectCard(c.id); }
+  }
+});
+
+render();
+})();
+</script>
+</body>
+</html>

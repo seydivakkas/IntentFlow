@@ -28,9 +28,9 @@ DARK = {
     "dangerbg": "rgba(248,113,113,0.12)",
     "ok": "#34d399",
     "okbg": "rgba(52,211,153,0.12)",
-    "crel": "#2dd4bf",
-    "caff": "#60a5fa",
-    "clrn": "#c084fc",
+    "crel": "#38bdf8",
+    "caff": "#a78bfa",
+    "clrn": "#2dd4bf",
     "cnov": "#fbbf24",
     "shadow": "0 12px 32px rgba(0,0,0,0.35)",
 }
@@ -62,9 +62,9 @@ LIGHT = {
     "dangerbg": "#fef2f2",
     "ok": "#059669",
     "okbg": "#ecfdf5",
-    "crel": "#0d8a7e",
-    "caff": "#2563eb",
-    "clrn": "#9333ea",
+    "crel": "#0284c7",
+    "caff": "#7c3aed",
+    "clrn": "#0d9488",
     "cnov": "#d97706",
     "shadow": "0 8px 24px rgba(19,32,48,0.06)",
 }
@@ -104,6 +104,16 @@ _RULES = (
     "[data-testid='stVerticalBlockBorderWrapper'][style*='border']{background:var(--if-panel);border-color:var(--if-border);border-radius:12px;box-shadow:var(--if-shadow)}"
     "[class*='st-key-ifcard_']{background:var(--if-panel);border:1px solid var(--if-border);border-radius:12px;padding:13px;min-height:132px;box-shadow:var(--if-shadow)}"
     "[class*='st-key-ifcard_']:hover{border-color:var(--if-accent);background:var(--if-panelhover)}"
+    "[class*='st-key-ifcard_top_']{background:var(--if-panel);border:1px solid var(--if-accentborder);border-radius:12px;padding:13px;min-height:132px;box-shadow:0 4px 18px var(--if-accentbg)}"
+    "[class*='st-key-ifcard_top_']:hover{border-color:var(--if-accent);background:var(--if-panelhover)}"
+    ".if-top-pill{font-size:10px;font-weight:750;padding:2px 6px;border-radius:99px;background:var(--if-accentbg);color:var(--if-accent);border:1px solid var(--if-accentborder);margin-left:5px;white-space:nowrap}"
+    ".if-reason{font-size:11.5px;color:var(--if-accent);font-weight:550;margin:4px 0 2px}"
+    ".if-submeta{font-size:11px;color:var(--if-muted);margin-bottom:4px;font-variant-numeric:tabular-nums}"
+    ".if-sparkbar{height:4px;border-radius:99px;background:var(--if-button);overflow:hidden;display:flex;width:100%;margin:4px 0 8px}"
+    ".if-sparkbar span{height:100%;display:block}"
+    ".if-hidden-bar{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--if-field);border:1px dashed var(--if-border);border-radius:9px;font-size:12px;color:var(--if-muted);margin:6px 0}"
+    ".if-nav-badge{font-size:10px;padding:1px 6px;border-radius:99px;background:var(--if-okbg);color:var(--if-ok);border:1px solid rgba(52,211,153,.35)}"
+    ".if-nav-dot{width:7px;height:7px;border-radius:50%;background:var(--if-warn);display:inline-block}"
     "[data-testid='stChatMessage']{background:transparent;padding:8px 4px}"
     "[data-testid='stChatMessage']:has([data-testid='stChatMessageAvatarUser']){background:var(--if-bubble);border:1px solid var(--if-bubbleborder);border-radius:14px 14px 4px 14px;padding:11px 15px;margin-left:14%}"
     "[data-testid='stChatMessage']:has([data-testid='stChatMessageAvatarAssistant']){background:var(--if-panel);border:1px solid var(--if-border);border-radius:14px 14px 14px 4px;padding:13px 16px;margin-right:6%}"
@@ -181,7 +191,7 @@ _RULES = (
     ".if-alert-ok,.if-alert-danger{padding:9px 12px;border-radius:8px;font-size:12.5px;font-weight:550;margin:8px 0}"
     ".if-alert-ok{background:var(--if-okbg);border:1px solid rgba(52,211,153,.3);color:var(--if-ok)}"
     ".if-alert-danger{background:var(--if-dangerbg);border:1px solid rgba(248,113,113,.35);color:var(--if-danger)}"
-    ".if-psec{background:var(--if-field);border:1px solid var(--if-border);border-radius:10px;padding:12px 14px;margin:8px 0}"
+    ".if-psec{background:var(--if-field);border:1px solid var(--if-border);border-left:3px solid var(--if-accent);border-radius:8px;padding:11px 13px;margin:8px 0}"
     ".if-psec-title{font-size:11px;letter-spacing:1px;font-weight:750;color:var(--if-accent);margin-bottom:6px;text-transform:uppercase}"
     ".if-psec-body{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 ui-monospace,Consolas,monospace;color:var(--if-text)}"
     ".if-line{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--if-border);flex-wrap:wrap}"

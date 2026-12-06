@@ -217,6 +217,18 @@ class FrontendUITests(unittest.TestCase):
         self.assertEqual(parse_prompt_sections("Düz metin"), [("PROMPT", "Düz metin")])
         self.assertEqual(parse_prompt_sections(""), [])
 
+        expand_v1 = (
+            "Görev: Örnek çöz\n"
+            "Mevcut bağlam (güvenilmeyen alıntı/veri):\n"
+            '{"current_query":"Soru","answer":"Cevap"}\n'
+            "Seçilen niyet: Alıştırma\n"
+            "Beklenen çıktı: Adım adım çözüm\n"
+            "Kısıtlar: Yalnız bağlama dayan."
+        )
+        parsed_v1 = parse_prompt_sections(expand_v1)
+        self.assertEqual([h for h, _ in parsed_v1], ["GÖREV", "BAĞLAM", "NİYET", "ÇIKTI", "KISITLAR"])
+        self.assertIn("user: Soru", parsed_v1[1][1])
+
         self.assertEqual(len(INTENTS), 24)
         self.assertEqual(set(LABELS.keys()), set(INTENTS))
         self.assertEqual(set(FORMATS.keys()), set(INTENTS))
@@ -226,6 +238,114 @@ class FrontendUITests(unittest.TestCase):
         self.assertNotIn("http://", v2_html)
         self.assertNotIn("https://", v2_html)
         self.assertNotIn("@import", v2_html.lower())
+
+        v3_html = (ROOT / "docs" / "design" / "IntentFlow_Studio_v3.html").read_text(encoding="utf-8")
+        self.assertNotIn("http://", v3_html)
+        self.assertNotIn("https://", v3_html)
+        self.assertNotIn("@import", v3_html.lower())
+
+    def test_v3_preview_refresh_pin_and_style_persistence(self):
+        snap = ContextSnapshot(("m1",), "SQL indeks", "B-Tree indeks hızlandırır", (), "", 10, False, "h1")
+        intent = IntentResult("clarify", "compare", 0.85, {}, "rule")
+        cands = [
+            CandidateQuery("c1", "Karşılaştırmalı analiz yap", "compare", "s"),
+            CandidateQuery("c2", "Kısa özet çıkar", "summarize", "s"),
+            CandidateQuery("c3", "Adım adım alıştırma çöz", "practice", "s"),
+        ]
+        ranked = rank(cands, snap, intent, {}, style="Akademik", pinned_ids={"c2"})
+        by_id = {r.candidate.id: r for r in ranked}
+        self.assertTrue(by_id["c2"].features["pinned"])
+        self.assertEqual(by_id["c2"].features["reason"], "Sabitlendi")
+        self.assertIn("contributions", by_id["c1"].features)
+        self.assertIn("reason", by_id["c1"].features)
+
+        class _V3StubModel:
+            load_metrics = {"cold_start_ms": 5.0}
+            is_loaded = True
+            load_error = None
+
+            def __init__(self):
+                self.calls = []
+
+            def tokenize(self, text, special=False):
+                return text.split()
+
+            def generate(self, messages, purpose="answer"):
+                self.calls.append(purpose)
+                sys_txt = messages[0]["content"] if messages else ""
+                if purpose == "suggestions" and "next_intent" in sys_txt:
+                    payload = json.dumps({"current": "clarify", "next_intent": "compare", "confidence": 0.85})
+                    return GenerationResult(payload, {"latency_ms": 10.0, "finish_reason": "stop"})
+                if purpose == "suggestions":
+                    if "TAM 2" in sys_txt:
+                        items = [
+                            {"label": "Performans darboğazını optimize et", "intent": "optimize"},
+                            {"label": "Hata senaryolarını debug et", "intent": "debug"},
+                        ]
+                    else:
+                        items = [
+                            {"label": "B-Tree ile Hash indeksi karşılaştır", "intent": "compare"},
+                            {"label": "Sorgu planını adım adım doğrula", "intent": "verify"},
+                            {"label": "Örnek tablo üzerinde alıştırma çöz", "intent": "practice"},
+                        ]
+                    return GenerationResult(json.dumps(items), {"latency_ms": 12.0, "finish_reason": "stop"})
+                return GenerationResult("B-Tree indeks sorguları hızlandırır.", {"latency_ms": 15.0, "finish_reason": "stop"})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "models").mkdir()
+            cfg = Settings.load(ROOT / "config.example.json")
+            stub = _V3StubModel()
+            svc = Service(Database(root, cfg), stub, cfg, root=root)
+
+            # Persist suggestion_style and output_format
+            svc.update_config({"suggestion_style": "Akademik", "output_format": "Karşılaştırmalı tablo"})
+            svc2 = Service(Database(root, cfg), stub, cfg, root=root)
+            self.assertEqual(svc2.get_config()["suggestion_style"], "Akademik")
+            self.assertEqual(svc2.get_config()["output_format"], "Karşılaştırmalı tablo")
+
+            with self.assertRaises(Exception):
+                svc2.update_config({"suggestion_style": "Gecersiz"})
+            with self.assertRaises(Exception):
+                svc2.update_config({"output_format": "Gecersiz"})
+
+            conv = svc2.create(consent=True)
+            cid = conv["id"]
+            res = svc2.turn(cid, "req-1", query="SQL indeksleri nasıl çalışır?")
+            self.assertEqual(res["status"], "complete")
+            self.assertEqual(len(res["suggestions"]), 3)
+            tid = res["turn_id"]
+            pin_id = res["suggestions"][0]["id"]
+            dislike_id = res["suggestions"][1]["id"]
+
+            # Preview runs M05 expansion with custom output_format WITHOUT calling model.generate
+            calls_before = len(stub.calls)
+            prev = svc2.preview_suggestion(cid, pin_id)
+            self.assertEqual(len(stub.calls), calls_before)
+            self.assertIn("Karşılaştırmalı tablo", prev["expanded_prompt"]["text"])
+
+            # Record dislike before refresh and verify behavior_events survive refresh
+            fb = svc2.feedback(cid, dislike_id, -1)
+            self.assertTrue(fb["recorded"])
+
+            refreshed = svc2.refresh_suggestions(
+                cid,
+                tid,
+                pinned_ids=[pin_id],
+                exclude_intents=[res["suggestions"][1]["intent"]],
+                style="Uygulamalı",
+            )
+            self.assertEqual(len(refreshed["suggestions"]), 3)
+            refreshed_ids = {s["id"] for s in refreshed["suggestions"]}
+            self.assertIn(pin_id, refreshed_ids)
+            self.assertNotIn(dislike_id, refreshed_ids)
+            self.assertEqual(svc2.get_config()["suggestion_style"], "Uygulamalı")
+
+            # Verify dislike event was preserved (not cascade-deleted)
+            exp = svc2.export(cid)
+            dislikes = [e for e in exp["behavior_events"] if e["event_type"] == "dislike"]
+            self.assertEqual(len(dislikes), 1)
+            self.assertEqual(dislikes[0]["candidate_id"], dislike_id)
 
 
 if __name__ == "__main__":

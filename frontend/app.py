@@ -77,25 +77,118 @@ _CUBE_SVG = (
     "<polyline points='22 8.5 12 15.5 2 8.5'/></svg>"
 )
 
+convo_consent = bool(((data or {}).get("conversation") or {}).get("consent"))
+model_unloaded = api_ok and not bool(live_config.get("model_loaded"))
+
+
+@st.dialog("Hızlı komut")
+def _command_palette() -> None:
+    q = st.text_input(
+        "Komut veya sayfa ara",
+        placeholder="Sayfa adı, tema, strateji, yeni konuşma...",
+        label_visibility="collapsed",
+        key="cmd_palette_query",
+    ).strip().lower()
+
+    st.caption("Sayfalar")
+    for code, label, page in WORKSPACE_PAGES + SYSTEM_PAGES:
+        hay = f"{code} {label}".lower()
+        if not q or q in hay:
+            if st.button(f"{label} ({code})", key=f"cmd_go_{code}", use_container_width=True):
+                st.switch_page(page)
+
+    st.caption("Hızlı eylemler")
+    if api_ok and (not q or any(k in q for k in ("yeni", "konuşma", "sohbet", "oluştur"))):
+        if st.button("+ Yeni konuşma oluştur", key="cmd_new_conv", type="primary", use_container_width=True):
+            try:
+                created = client.call("POST", "/v1/conversations", {"consent": bool(st.session_state.last_consent)})
+                st.session_state.cid = created["id"]
+                st.session_state.pinned_ids = []
+                st.session_state.preview_prompt = None
+                st.session_state.draft_edit_open = False
+                st.session_state.fb_prompt_card = None
+                st.session_state.toast_msg = "Yeni konuşma oluşturuldu."
+                st.switch_page(WORKSPACE_PAGES[0][2])
+            except LocalAPIError as exc:
+                st.error(str(exc))
+
+    if not q or any(k in q for k in ("inspector", "boru", "panel", "canlı")):
+        lbl = "Canlı Boru Hattı'nı kapat" if st.session_state.inspector_open else "Canlı Boru Hattı'nı aç"
+        if st.button(lbl, key="cmd_toggle_insp", use_container_width=True):
+            st.session_state.inspector_open = not st.session_state.inspector_open
+            st.rerun()
+
+    if not q or any(k in q for k in ("görünüm", "geniş", "kompakt", "gizle", "öneri")):
+        v_cols = st.columns(3)
+        for col, (lbl, mode) in zip(v_cols, (("Geniş", "wide"), ("Kompakt", "compact"), ("Gizle", "hidden"))):
+            if col.button(f"Görünüm: {lbl}", key=f"cmd_view_{mode}", use_container_width=True):
+                st.session_state.sug_view = mode
+                st.session_state.toast_msg = f"Öneri görünümü '{lbl}' olarak ayarlandı."
+                st.rerun()
+
+    if api_ok and (not q or any(k in q for k in ("strateji", "dengeli", "akademik", "uygulamalı"))):
+        s_cols = st.columns(3)
+        for col, style_val in zip(s_cols, ("Dengeli", "Akademik", "Uygulamalı")):
+            if col.button(f"Strateji: {style_val}", key=f"cmd_style_{style_val}", use_container_width=True):
+                try:
+                    client.call("PUT", "/v1/config", {"suggestion_style": style_val})
+                    st.session_state.toast_msg = f"Öneri stratejisi '{style_val}' olarak kaydedildi."
+                    st.rerun()
+                except LocalAPIError as exc:
+                    st.error(str(exc))
+
+    if api_ok and st.session_state.cid and (not q or any(k in q for k in ("öğrenme", "bellek", "rıza"))):
+        t_lbl = "Davranışsal öğrenmeyi kapat" if convo_consent else "Davranışsal öğrenmeyi aç"
+        if st.button(t_lbl, key="cmd_toggle_learn", use_container_width=True):
+            try:
+                next_consent = not convo_consent
+                client.call("POST", f"/v1/conversations/{st.session_state.cid}/learning/reset", {"consent": next_consent})
+                st.session_state.last_consent = next_consent
+                st.session_state.toast_msg = "Davranışsal öğrenme açıldı." if next_consent else "Davranışsal öğrenme kapatıldı."
+                st.rerun()
+            except LocalAPIError as exc:
+                st.error(str(exc))
+
+    if not q or any(k in q for k in ("tema", "gündüz", "gece", "sistem", "renk")):
+        t_cols = st.columns(3)
+        for col, (lbl, pref) in zip(t_cols, (("Gündüz", "light"), ("Gece", "dark"), ("Sistem", "auto"))):
+            if col.button(f"Tema: {lbl}", key=f"cmd_theme_{pref}", use_container_width=True):
+                st.session_state.theme_pref = pref
+                st.rerun()
+
+
 with st.sidebar:
     html(
         f"<div class='if-brand-wrap'><div class='if-brand-mark'>{_CUBE_SVG}</div>"
         "<div><div class='if-brand-title'>IntentFlow</div>"
         "<div class='if-brand-sub'>LOCAL LLM STUDIO</div></div></div>"
     )
+    if st.button("Hızlı komut...", key="open_cmd_palette", use_container_width=True):
+        _command_palette()
+
     html("<div class='if-section'>Workspace</div>")
     for code, label, page in WORKSPACE_PAGES:
+        extra_html = "<span class='if-nav-badge'>Açık</span>" if (code == "P05" and convo_consent) else ""
+        link_lbl = f"{label} ({code}) · Açık" if (code == "P05" and convo_consent) else f"{label} ({code})"
         if pg.url_path == page.url_path:
-            html(f"<div class='if-nav active'><span>{safe_html(label)}</span><span class='if-nav-code'>{code}</span></div>")
+            html(
+                f"<div class='if-nav active'><span>{safe_html(label)}</span>"
+                f"<span>{extra_html}<span class='if-nav-code'>{code}</span></span></div>"
+            )
         else:
-            st.page_link(page, label=f"{label} ({code})")
+            st.page_link(page, label=link_lbl)
 
     html("<div class='if-section'>System</div>")
     for code, label, page in SYSTEM_PAGES:
+        warn_html = "<span class='if-nav-dot'></span>" if (code == "P07" and model_unloaded) else ""
+        link_lbl = f"{label} ({code}) · !" if (code == "P07" and model_unloaded) else f"{label} ({code})"
         if pg.url_path == page.url_path:
-            html(f"<div class='if-nav active'><span>{safe_html(label)}</span><span class='if-nav-code'>{code}</span></div>")
+            html(
+                f"<div class='if-nav active'><span>{safe_html(label)}</span>"
+                f"<span>{warn_html}<span class='if-nav-code'>{code}</span></span></div>"
+            )
         else:
-            st.page_link(page, label=f"{label} ({code})")
+            st.page_link(page, label=link_lbl)
 
     if choices:
         conv_map = {c["id"]: c for c in conversations}

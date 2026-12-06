@@ -9,7 +9,7 @@ from threading import RLock
 from acpqe import context_intelligence as context, intent_prediction as intents
 from acpqe import next_query_generation as candidates, adaptive_ranking as ranking
 from acpqe import dynamic_prompt_expansion as expansion, behavioral_learning as learning
-from acpqe.contracts import (PipelineError, ContextSnapshot, CandidateQuery, obj, digest,
+from acpqe.contracts import (PipelineError, ContextSnapshot, CandidateQuery, IntentResult, obj, digest,
                              json_text)
 from acpqe.templates import REGISTRY, ANSWER, EXPAND
 from memory.database import Database, uid, now
@@ -58,6 +58,8 @@ class Service:
             **asdict(settings),
             "MODEL_PROVIDER": "gguf",
             "OLLAMA_MODEL": "",
+            "suggestion_style": "Dengeli",
+            "output_format": "Yapılandırılmış açıklama",
             "intent_threshold": 0.6,
             "min_observations": 3,
             "smoothing": 4,
@@ -99,6 +101,7 @@ class Service:
         merged = json.loads(json.dumps(base))
         allowed = {
             "MODEL_PROVIDER", "OLLAMA_MODEL",
+            "suggestion_style", "output_format",
             "MODEL_PATH", "TEMPERATURE", "TOP_P", "SEED", "N_CTX", "N_THREADS",
             "N_GPU_LAYERS", "MAX_CONTEXT_TOKENS", "MAX_RESPONSE_TOKENS",
             "MAX_PROMPT_TOKENS", "MAX_SUGGESTION_TOKENS", "MAX_INPUT_CHARS",
@@ -108,6 +111,17 @@ class Service:
             if key not in allowed or value is None:
                 continue
             merged[key] = value
+        if merged.get("suggestion_style") not in ("Dengeli", "Akademik", "Uygulamalı"):
+            raise PipelineError("INVALID_SUGGESTION_STYLE")
+        valid_formats = (
+            "Yapılandırılmış açıklama",
+            "Adım adım çözüm",
+            "Karşılaştırmalı tablo",
+            "Kısa özet",
+            "Ayrıntılı teknik açıklama",
+        )
+        if merged.get("output_format") not in valid_formats:
+            raise PipelineError("INVALID_OUTPUT_FORMAT")
         provider = merged.get("MODEL_PROVIDER", "gguf")
         if provider not in ("gguf", "ollama"):
             raise PipelineError("INVALID_MODEL_PROVIDER")
@@ -276,7 +290,10 @@ class Service:
                 if not latest or previous["turn_id"] != latest["id"] or latest["status"] != "complete":
                     raise PipelineError("STALE_SUGGESTION")
                 snap = ContextSnapshot(**json.loads(previous["snapshot"]))
-                expanded = expansion.expand(selected, snap, self.model, active)
+                expanded = expansion.expand(
+                    selected, snap, self.model, active,
+                    output_format=self.runtime_cfg.get("output_format"),
+                )
                 query = selected.label
                 prompt = [{"role":"system","content":ANSWER[1]},{"role":"user","content":expanded.text}]
             else:
@@ -323,12 +340,16 @@ class Service:
                 pred_id = uid()
                 c.execute("INSERT INTO intent_predictions VALUES(?,?,?,?)",
                           (pred_id,snap_id,intent.schema_version,json_text(obj(intent))))
-                proposals = candidates.generate(snap,intent,self.model,active,run)
+                proposals = candidates.generate(
+                    snap, intent, self.model, active, run,
+                    style=self.runtime_cfg.get("suggestion_style", "Dengeli"),
+                )
                 ranked = ranking.rank(
-                    proposals,snap,intent,self._stats(c,cid,convo),
+                    proposals, snap, intent, self._stats(c, cid, convo),
                     weights=self.runtime_cfg["ranking_weights"],
                     min_observations=self.runtime_cfg["min_observations"],
                     smoothing=self.runtime_cfg["smoothing"],
+                    style=self.runtime_cfg.get("suggestion_style", "Dengeli"),
                 )
                 c.execute("SAVEPOINT save_candidates")
                 try:
@@ -351,6 +372,146 @@ class Service:
                 c.execute("UPDATE turns SET status='suggestions_failed',error_code=? WHERE id=?", (str(exc),tid))
                 self.db.audit(c,tid,"suggestions_failed",{"error_code":str(exc)})
             return self._response(c,tid)
+
+    def preview_suggestion(self, cid: str, sid: str):
+        with self.lock, self.db.transaction() as c:
+            self.db.conversation(c, cid)
+            previous, selected = self._candidate(c, cid, sid)
+            snap = ContextSnapshot(**json.loads(previous["snapshot"]))
+            active = self._active_settings()
+            expanded = expansion.expand(
+                selected,
+                snap,
+                self.model,
+                active,
+                output_format=self.runtime_cfg.get("output_format"),
+            )
+            return {
+                "schema_version": 1,
+                "suggestion_id": selected.id,
+                "label": selected.label,
+                "intent": selected.intent,
+                "output_format": self.runtime_cfg.get("output_format"),
+                "expanded_prompt": obj(expanded),
+            }
+
+    def refresh_suggestions(
+        self,
+        cid: str,
+        tid: str,
+        pinned_ids=None,
+        exclude_intents=None,
+        exclude_labels=None,
+        style=None,
+    ):
+        with self.lock, self.db.transaction(write=True) as c:
+            convo = self.db.conversation(c, cid)
+            latest = self._latest(c, cid)
+            if not latest or latest["id"] != tid or latest["status"] != "complete":
+                raise PipelineError("STALE_SUGGESTION")
+            if style is not None:
+                if style not in ("Dengeli", "Akademik", "Uygulamalı"):
+                    raise PipelineError("INVALID_SUGGESTION_STYLE")
+                self.runtime_cfg["suggestion_style"] = style
+                active_for_save = self._active_settings()
+                self.config_id = active_for_save.config_hash
+                c.execute("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)",
+                          (self.config_id, self.config_id, json_text(self.runtime_cfg)))
+                self.db.audit(c, uid(), "runtime_config_updated", self.runtime_cfg)
+
+            active = self._active_settings()
+            snap_row = c.execute("SELECT id, payload FROM context_snapshots WHERE turn_id=?", (tid,)).fetchone()
+            if not snap_row:
+                raise PipelineError("SNAPSHOT_NOT_FOUND")
+            pred_row = c.execute("SELECT id, payload FROM intent_predictions WHERE snapshot_id=?", (snap_row["id"],)).fetchone()
+            if not pred_row:
+                raise PipelineError("PREDICTION_NOT_FOUND")
+            snap = ContextSnapshot(**json.loads(snap_row["payload"]))
+            intent_obj = IntentResult(**json.loads(pred_row["payload"]))
+
+            existing_rows = c.execute(
+                """SELECT q.id, q.label, q.intent, q.source, q.schema_version
+                   FROM candidate_queries q JOIN ranking_results r ON r.candidate_id=q.id
+                   WHERE q.turn_id=? ORDER BY r.rank""",
+                (tid,),
+            ).fetchall()
+            all_turn_labels = [
+                r[0] for r in c.execute("SELECT label FROM candidate_queries WHERE turn_id=?", (tid,)).fetchall()
+            ]
+            pinned_set = set(pinned_ids or ())
+            kept = [
+                CandidateQuery(r["id"], r["label"], r["intent"], r["source"], r["schema_version"])
+                for r in existing_rows
+                if r["id"] in pinned_set
+            ][:3]
+            if len(kept) == 3:
+                return self._response(c, tid)
+
+            needed = 3 - len(kept)
+            ban_intents = set(exclude_intents or ()) | {k.intent for k in kept}
+            ban_labels = list(exclude_labels or ()) + all_turn_labels
+
+            def run(stage, rows, purpose):
+                try:
+                    result = self.model.generate(rows, purpose=purpose)
+                except FoundationError as exc:
+                    self.db.audit(c, tid, "refresh_model_error", {"stage": stage, "error_code": str(exc)})
+                    raise PipelineError(str(exc)) from None
+                self._log_run(c, tid, stage, result)
+                return result
+
+            new_proposals = candidates.generate(
+                snap,
+                intent_obj,
+                self.model,
+                active,
+                run,
+                style=self.runtime_cfg.get("suggestion_style", "Dengeli"),
+                exclude_intents=ban_intents,
+                exclude_labels=ban_labels,
+                count=needed,
+            )
+            combined = [*kept, *new_proposals]
+            kept_ids = {k.id for k in kept}
+            ranked = ranking.rank(
+                combined,
+                snap,
+                intent_obj,
+                self._stats(c, cid, convo),
+                weights=self.runtime_cfg["ranking_weights"],
+                min_observations=self.runtime_cfg["min_observations"],
+                smoothing=self.runtime_cfg["smoothing"],
+                style=self.runtime_cfg.get("suggestion_style", "Dengeli"),
+                pinned_ids=kept_ids,
+            )
+
+            c.execute("SAVEPOINT refresh_candidates")
+            try:
+                # Preserve historical candidate_queries so behavior_events (like/dislike/impression) stay intact.
+                c.execute(
+                    "DELETE FROM ranking_results WHERE candidate_id IN (SELECT id FROM candidate_queries WHERE turn_id=?)",
+                    (tid,),
+                )
+                for card in ranked:
+                    q = card.candidate
+                    if q.id not in kept_ids:
+                        c.execute(
+                            "INSERT INTO candidate_queries VALUES(?,?,?,?,?,?,?)",
+                            (q.id, pred_row["id"], tid, q.label, q.intent, q.source, q.schema_version),
+                        )
+                    c.execute(
+                        "INSERT INTO ranking_results VALUES(?,?,?,?,?,?)",
+                        (uid(), q.id, card.score, card.rank, json_text(card.features), card.schema_version),
+                    )
+                    if q.id not in kept_ids:
+                        self._event(c, cid, convo, q, "impression", tid)
+                c.execute("RELEASE refresh_candidates")
+            except BaseException:
+                c.execute("ROLLBACK TO refresh_candidates")
+                c.execute("RELEASE refresh_candidates")
+                raise
+            self.db.audit(c, tid, "suggestions_refreshed", {"kept": len(kept), "generated": len(new_proposals)})
+            return self._response(c, tid)
 
     def feedback(self, cid, sid, rating):
         with self.lock,self.db.transaction(write=True) as c:

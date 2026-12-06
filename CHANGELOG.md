@@ -2,8 +2,9 @@
 
 ## Unreleased — F09 Studio Streamlit UI
 - `docs/design/IntentFlow_Studio.html` tasarım prototipine dayalı 8 sayfalı yerel Streamlit Studio arayüzü (Gece/Gündüz/Sistem tema, sol menü, `/v1` API bağlantılı görünüm sayfaları, XSS/Markdown kaçışı ve birim testleri).
-- v2 UX iyileştirmeleri: P01 Canlı Inspector çekmecesi (Bağlam/Skor/Prompt), başlangıç soru çipleri, niyet renk rozetleri, kompakt `Yerel Mod` popover'ı + toast bildirimleri, P04 Yapılandırılmış/Ham prompt görünümü, P06/P08 yığılmış bütçe çubuğu ve `docs/design/IntentFlow_Studio_v2.html` prototipi.
-- Kapsam gereği alternatif model profilleri, arayüzden ayar/ağırlık düzenleme ve JS demo skorlama çıkarıldı; gerçek Qwen/Windows kabulü bekliyor.
+- v2 UX iyileştirmeleri: P01 Canlı Inspector çekmecesi (Bağlam/Skor/Prompt), niyet renk rozetleri, kompakt `Yerel Mod` popover'ı + toast bildirimleri, P04 Yapılandırılmış/Ham prompt görünümü, P06/P08 yığılmış bütçe çubuğu ve `docs/design/IntentFlow_Studio_v2.html` prototipi.
+- v3 Studio özellikleri: canlı `GET /v1/conversations/{cid}/suggestions/{sid}/preview` (M05 önizleme) ve `POST /v1/conversations/{cid}/turns/{tid}/suggestions/refresh` (sabitlenen kartları koruyarak yerel LLM ile yenileme), `suggestion_style` (`Dengeli`/`Akademik`/`Uygulamalı`) ve `output_format` kalıcı ayarları, P01 3 görünüm modu (`Geniş`/`Kompakt`/`Gizle`), `#1 En uygun` vurgusu, dinamik gerekçe + 4 renkli skor katkı çubuğu (sparkbar), satır içi `Düzenle`/`Sabitle`/`Önizle`/`Kaldır`, kenar çubuğu `Hızlı komut` penceresi + canlı durum rozetleri ve `docs/design/IntentFlow_Studio_v3.html` referansı.
+- Dinamik yapılandırma, yerel Ollama adaptörü ve 24 niyet taksonomisi ADR 0005 / ADR 0006 ile belgelendi; gerçek Qwen3.5-2B/Windows kabulü bekliyor.
 
 ## Unreleased — F02–F12 integrated development candidate
 - F01 #4/#5 dosyaları main'deki eksiklikten geri taşındı.

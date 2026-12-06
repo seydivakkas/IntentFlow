@@ -54,6 +54,8 @@ class RankingWeightsPatch(Strict):
 class ConfigPatch(Strict):
     MODEL_PROVIDER: str | None = None
     OLLAMA_MODEL: str | None = None
+    suggestion_style: str | None = None
+    output_format: str | None = None
     MODEL_PATH: str | None = None
     TEMPERATURE: float | None = Field(default=None, ge=0, le=2)
     TOP_P: float | None = Field(default=None, ge=0.05, le=1)
@@ -70,6 +72,13 @@ class ConfigPatch(Strict):
     min_observations: int | None = Field(default=None, ge=1, le=20)
     smoothing: int | None = Field(default=None, ge=1, le=20)
     ranking_weights: RankingWeightsPatch | None = None
+
+
+class RefreshSuggestions(Strict):
+    pinned_ids: list[str] = Field(default_factory=list, max_length=3)
+    exclude_intents: list[str] = Field(default_factory=list, max_length=24)
+    exclude_labels: list[str] = Field(default_factory=list, max_length=24)
+    style: str | None = None
 
 
 def error(code,status,request):
@@ -191,6 +200,21 @@ def create_app(config_path: Path):
     @app.post("/v1/conversations/{cid}/suggestions/{sid}/execute")
     def execute(cid:str,sid:str,body:Execute):
         return app.state.service.turn(cid,body.request_key,suggestion_id=sid)
+
+    @app.get("/v1/conversations/{cid}/suggestions/{sid}/preview")
+    def preview(cid:str,sid:str):
+        return app.state.service.preview_suggestion(cid,sid)
+
+    @app.post("/v1/conversations/{cid}/turns/{tid}/suggestions/refresh")
+    def refresh(cid:str,tid:str,body:RefreshSuggestions):
+        return app.state.service.refresh_suggestions(
+            cid,
+            tid,
+            pinned_ids=body.pinned_ids,
+            exclude_intents=body.exclude_intents,
+            exclude_labels=body.exclude_labels,
+            style=body.style,
+        )
 
     @app.post("/v1/feedback")
     def feedback(body:Feedback):
