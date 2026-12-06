@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — F01.10 Windows kabul otomasyonu
+- Explicit Prepare ve offline Accept, CPU/CUDA ayrı bundle, SHA-256 model/source/wheel kayıtları ve hash kilitli yerel wheel kurulumu.
+- Yerel kabul raporu; manuel native ağ/offload/yanıt/lisans incelemesi zorunlu.
+- 7 yeni wheel evidence testi geçti. PowerShell/Windows/CUDA gerçek çalıştırması bekliyor; F02 bloke.
+
 ## Unreleased — F01 teknik denetim
 - Python loopback guard, Windows path, manifest değişimi ve tokenizer kontrolleri sertleştirildi.
 - Smoke gate, memory sample counters ve Windows wheel provenance kılavuzu eklendi.
