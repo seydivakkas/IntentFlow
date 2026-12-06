@@ -10,7 +10,7 @@ IntentFlow — An offline, adaptive, context-aware predictive query engine for s
 Qwen3.5-2B, Python + FastAPI, SQLite, Streamlit; tamamen yerel çalışma, ücretli API ve fine-tuning yok. Altı çekirdek modül. Başarılı turda tam üç öneri. Diğer projelere bağımlılık yok.
 
 ## Başlangıç
-Bu PR F00 dokümantasyon önerisidir; çalışan model veya kurulum henüz yok. F01'de doğrulanmış yerel model kurulum adımları eklenecektir.
+F00 PR #2 merge edildi. F01 yerel model altyapısı önerildi; gerçek model kabulü henüz yapılmadı. [Kurulum ve kabul](docs/F01-LOCAL-RUN.md).
 
 - [Bağlayıcı kapsam](CONSTRAINTS.md)
 - [Ajan talimatları](AGENTS.md)

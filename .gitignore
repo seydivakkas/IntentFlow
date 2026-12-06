@@ -14,3 +14,5 @@ models/
 logs/
 local_data/
 .streamlit/secrets.toml
+wheelhouse/
+config.local.json

@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased — F00 önerisi
+## Unreleased — F01 önerisi
+- Sabit Qwen3.5-2B GGUF manifesti, local runtime, token budget, offline Python guard ve ölçüm altyapısı.
+- Yerel smoke CLI, örnek config ve izole testler.
+- Gerçek model ve cihaz kabulü bekliyor; F02 başlanmadı.
+
+## F00
 - Repo adı IntentFlow; akademik ad ACPQE-2B.
-- Kaynak kapsam belgesinin sadece repo adı hükmü güncellendi.
-- Ajan çalışma sözleşmesi, F00–F12 planları ve tasarım dokümanları eklendi.
-- Runtime, test veya v1.0 yayın henüz yok.
+- Kapsam ve ajan sözleşmesi, F00–F12 planları; PR #2 merge edildi.
