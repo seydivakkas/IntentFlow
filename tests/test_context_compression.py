@@ -1,5 +1,6 @@
 """Test-only tokenizer; no model or inference acceptance claims."""
 import json
+from dataclasses import replace
 import unittest
 from types import SimpleNamespace
 from acpqe.context_intelligence import build_context, analysis_fits, fit_expansion_context
@@ -61,6 +62,19 @@ class CompressionTests(unittest.TestCase):
         self.assertLessEqual(p.token_count,self.settings.MAX_PROMPT_TOKENS)
         packed=fit_expansion_context(s,lambda x: len(x)<500)
         self.assertIn("Sadece Python kullan.",json.loads(packed)["constraints"])
+
+    def test_snapshot_fidelity_and_expansion_tampering(self):
+        snap=build_context(rows("İkili arama anlat. Sadece Python kullan.", "Örnek."),
+                           self.model,self.settings)
+        self.assertEqual(snap.fidelity["constraint_recall"],1)
+        self.assertEqual(snap.fidelity["packed_context_tokens"],snap.token_count)
+        self.assertNotIn("protected_hash",json.loads(snap.summary))
+        tampered=replace(snap,summary=snap.summary+" ")
+        with self.assertRaisesRegex(PipelineError,"CONTEXT_SUMMARY_HASH_MISMATCH"):
+            fit_expansion_context(tampered,lambda _:True)
+        legacy=replace(snap,fidelity=None)
+        self.assertIn("Sadece Python kullan.",json.loads(
+            fit_expansion_context(legacy,lambda _:True))["constraints"])
 
     def test_no_silent_loss_when_expansion_too_small(self):
         s=build_context(rows("Sadece Python kullan.","Yanıt"),self.model,self.settings)

@@ -62,6 +62,8 @@ class ContextSnapshot:
     truncated: bool
     input_hash: str
     schema_version: int = VERSION
+    # Audit metadata persists in the snapshot payload, not the LLM context.
+    fidelity: dict | None = None
 
 
 @dataclass(frozen=True)
