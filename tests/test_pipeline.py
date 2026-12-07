@@ -76,6 +76,18 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError,"IDEMPOTENCY_KEY_CONFLICT"):
             self.s.turn(self.cid,key,query="Different")
 
+    def test_context_policy_applies_and_is_idempotent(self):
+        key=uuid4().hex
+        policy={"mode":"adaptive","min_tokens":128,"max_tokens":600,
+                "priority":"history","history_messages":0}
+        a=self.s.turn(self.cid,key,query=self.query,context_policy=policy)
+        self.assertEqual(a["status"],"complete")
+        self.assertEqual(a["context_fidelity"]["allocation"]["policy"],policy)
+        self.assertLessEqual(a["context_fidelity"]["packed_context_tokens"],600)
+        self.assertEqual(a,self.s.turn(self.cid,key,query=self.query,context_policy=policy))
+        with self.assertRaisesRegex(PipelineError,"IDEMPOTENCY_KEY_CONFLICT"):
+            self.s.turn(self.cid,key,query=self.query,context_policy={**policy,"max_tokens":800})
+
     def test_stale_and_isolation(self):
         sid=self.first()["suggestions"][0]["id"]
         other=self.s.create(False)["id"]

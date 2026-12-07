@@ -6,6 +6,7 @@ from pathlib import Path
 import streamlit as st
 from backend.client import Client, LocalAPIError
 from llm.config import Settings
+from frontend.context_settings import render_settings, render_evidence, selected_policy
 
 st.set_page_config(page_title="ACPQE-2B · IntentFlow",layout="centered")
 st.title("IntentFlow")
@@ -45,6 +46,7 @@ except LocalAPIError as exc:
     st.stop()
 
 with st.sidebar:
+    render_settings(disabled=st.session_state.pending is not None)
     st.subheader("Konuşmalar")
     consent=st.checkbox("Yeni konuşmada davranışsal öğrenmeye izin ver",value=False)
     if st.button("Yeni konuşma",disabled=st.session_state.pending is not None):
@@ -105,6 +107,7 @@ for row in data["messages"]:
         st.text(row["content"])
 
 latest=data["latest"]
+render_evidence(latest)
 busy=st.session_state.pending is not None
 if latest:
     if latest["expanded_prompt"]:
@@ -117,7 +120,7 @@ if latest:
             left,right=st.columns([5,1])
             with left:
                 if st.button(card["label"],key="card_"+card["id"],use_container_width=True,disabled=busy):
-                    submit("POST",f"/v1/conversations/{cid}/suggestions/{card['id']}/execute",{"request_key":uuid4().hex})
+                    submit("POST",f"/v1/conversations/{cid}/suggestions/{card['id']}/execute",{"request_key":uuid4().hex,"context_policy":selected_policy()})
             with right:
                 st.caption(f"{card['score']:.2f}")
             if enabled:
@@ -140,4 +143,4 @@ if busy:
         st.rerun()
 query=st.chat_input("Qwen3.5-2B'ye sorun...",disabled=busy)
 if query:
-    submit("POST",f"/v1/conversations/{cid}/messages",{"query":query,"request_key":uuid4().hex})
+    submit("POST",f"/v1/conversations/{cid}/messages",{"query":query,"request_key":uuid4().hex,"context_policy":selected_policy()})

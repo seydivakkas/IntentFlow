@@ -4,6 +4,7 @@ from copy import deepcopy
 from .contracts import ContextSnapshot, PipelineError, digest, json_text, words, strict_json
 from . import templates
 from .contracts import INTENTS
+from .context_policy import ContextPolicy
 from .context_fidelity import (FidelityError, assess, detect_constraints, units,
                                protected_hash, require_protected, verify_snapshot)
 from llm.budget import plan_prompt
@@ -71,16 +72,25 @@ def relevance(text, target):
     return len(words(text) & target)
 
 
-def build_context(rows, model, settings, behavior=None):
+def build_context(rows, model, settings, behavior=None, policy=None):
     if len(rows) < 2 or rows[-2]["role"] != "user" or rows[-1]["role"] != "assistant":
         raise PipelineError("CONTEXT_TURN_REQUIRED")
-    cap = min(settings.MAX_CONTEXT_TOKENS // 2, 1200)
+    policy = policy or ContextPolicy()
+    runtime_cap = min(settings.MAX_CONTEXT_TOKENS // 2, 1200)
+    ceiling = min(policy.max_tokens, runtime_cap)
     tokenize = model.tokenize
     query, answer = rows[-2]["content"], rows[-1]["content"]
     query_units = units(query)
     if not query_units:
         raise PipelineError("CONTEXT_QUERY_EMPTY")
     constraints = detect_constraints(query)
+    try:
+        target_cap = policy.allocate(runtime_cap, len(tokenize(query, False)),
+            len(tokenize(answer, False)), len(tokenize(safe_json(constraints), False)),
+            bool(REFERENTIAL.search(query)))
+    except ValueError as exc:
+        raise PipelineError(str(exc)) from None
+    cap = target_cap
     # Detectable current user constraints are atomic: no half-negation or silent drop.
     data = {"compression_version":VERSION, "current_query":"",
             "constraints":constraints, "answer":"", "history":[], "behavior_summary":{}}
@@ -88,11 +98,18 @@ def build_context(rows, model, settings, behavior=None):
         packed = safe_json(candidate)
         return len(tokenize(packed, False)) <= cap and analysis_fits(packed, model, settings)
     if not fits(data):
-        raise PipelineError("CONTEXT_CONSTRAINT_BUDGET_EXCEEDED")
+        # Adaptive target is soft; the user/runtime ceiling is hard.
+        cap = ceiling
+        if not fits(data):
+            raise PipelineError("CONTEXT_CONSTRAINT_BUDGET_EXCEEDED")
     # Preserve the start of the task before filling optional context.
     # Reserve up to a third for the goal, but shrink if the full envelope needs it.
     goal_cap = max(1, cap // 3)
     first = query_units[0]
+    # Try the hard ceiling before clipping the first task unit to a smaller target.
+    if cap < ceiling and (len(tokenize(first,False)) > goal_cap or not fits({**data, 'current_query':first})):
+        cap = ceiling
+        goal_cap = max(1, cap // 3)
     while goal_cap:
         goal = clip_tokens(first, tokenize, goal_cap)
         data["current_query"] = goal
@@ -133,6 +150,8 @@ def build_context(rows, model, settings, behavior=None):
     def add_history(item):
         nonlocal data
         i,row = item
+        if len(history) >= policy.history_messages:
+            return
         if not referential and not relevance(row["content"],target):
             return
         excerpts = units(row["content"])
@@ -150,6 +169,10 @@ def build_context(rows, model, settings, behavior=None):
     if referential:
         for item in old[:2]:
             add_history(item)
+    if policy.priority == "history":
+        for item in old[:12]:
+            if item[0] not in history:
+                add_history(item)
     answer_units = units(answer)
     order = sorted(range(len(answer_units)),key=lambda i:(
         -relevance(answer_units[i],target),-int(bool(UNRESOLVED.search(answer_units[i]))),
@@ -187,6 +210,8 @@ def build_context(rows, model, settings, behavior=None):
                or bool(behavior and not data["behavior_summary"]))
     try:
         fidelity = assess(rows, data, summary, tokenize)
+        fidelity['allocation'] = {'policy':policy.as_dict(), 'target_tokens':target_cap,
+            'effective_cap':cap, 'runtime_ceiling':ceiling, 'version':'allocation.v1'}
     except FidelityError as exc:
         raise PipelineError(str(exc)) from None
     return ContextSnapshot(ids,current,data["answer"],tuple(data["history"]),summary,
