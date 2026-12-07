@@ -19,3 +19,10 @@ config.local.json
 
 # Generated F01 per-backend configuration
 config.f01-*.local.json
+
+# Node.js / React Studio
+node_modules/
+server/dist/
+web/dist/
+.vite/
+*.tsbuildinfo

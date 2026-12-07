@@ -1,0 +1,694 @@
+import React, { useState } from "react";
+import { RefreshCw, Send, PanelRightClose, PanelRightOpen, Plus, Pin } from "lucide-react";
+import type { RankedSuggestionCard, SuggestionStyle } from "@shared/types";
+import { LiveInspector } from "../components/LiveInspector";
+import { SuggestionCard } from "../components/SuggestionCard";
+import { PipelineCore3D } from "../components/three/PipelineCore3D";
+import { useStudio, type SugViewMode } from "../context/StudioContext";
+import { api, LocalApiError, newRequestKey } from "../lib/api";
+import {
+  backendMode,
+  dash,
+  findPrediction,
+  findSnapshot,
+  latestMetrics,
+  modelDisplayName,
+} from "../lib/format";
+
+export const ChatPage: React.FC = () => {
+  const {
+    apiOk,
+    apiError,
+    health,
+    config,
+    cid,
+    conversationData,
+    analysis,
+    exportData,
+    busy,
+    busyLabel,
+    setBusyState,
+    refreshAll,
+    refreshConversation,
+    inspectorOpen,
+    setInspectorOpen,
+    setInspectorTab,
+    sugView,
+    setSugView,
+    showScores,
+    showPromptBanner,
+    pinnedSuggestionIds,
+    setPinnedSuggestionIds,
+    setPreviewPrompt,
+    draftEditText,
+    setDraftEditText,
+    draftEditOpen,
+    setDraftEditOpen,
+    lastConsent,
+    setLastConsent,
+    setPage,
+    resolvedTheme,
+    enable3D,
+    showToast,
+  } = useStudio();
+
+  const [input, setInput] = useState("");
+  const [newConvOpen, setNewConvOpen] = useState(false);
+  const [newConsent, setNewConsent] = useState(lastConsent);
+  const [fbPrompt, setFbPrompt] = useState<{ card: RankedSuggestionCard; rating: 1 | -1 } | null>(null);
+  const [showJsonTrace, setShowJsonTrace] = useState(false);
+
+  const mName = apiOk ? modelDisplayName(config, health) : "-";
+  const provLbl = apiOk && config ? config.MODEL_PROVIDER.toUpperCase() : "-";
+  const modeLbl = apiOk ? backendMode(config) : "-";
+  const latest = conversationData?.latest ?? null;
+  const messages = conversationData?.messages ?? [];
+  const enabled = Boolean(conversationData?.conversation?.consent);
+  const pinnedMsgSet = new Set(analysis?.pinned_message_ids ?? []);
+  const latestRunMeta = latestMetrics(latest?.model_runs);
+
+  const snap = findSnapshot(exportData, latest?.turn_id);
+  const pred = findPrediction(exportData, snap?.id);
+  const activeIntent = pred?.data?.next_intent ?? pred?.data?.current ?? null;
+
+  const createNewConversation = async () => {
+    setBusyState(true, "Yeni konuşma oluşturuluyor...");
+    try {
+      const created = await api.createConversation(newConsent);
+      setLastConsent(newConsent);
+      setPinnedSuggestionIds([]);
+      setPreviewPrompt(null);
+      setDraftEditOpen(false);
+      setFbPrompt(null);
+      setNewConvOpen(false);
+      await refreshAll(created.id);
+      showToast("Yeni konuşma oluşturuldu.");
+    } catch (err) {
+      showToast(`Hata: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+    } finally {
+      setBusyState(false);
+    }
+  };
+
+  const sendUserQuery = async (text: string) => {
+    const clean = text.trim();
+    if (!cid || !clean || busy) return;
+    setPreviewPrompt(null);
+    setBusyState(true, `${mName} yanıt ve 3 takip önerisi üretiyor...`);
+    try {
+      await api.sendMessage(cid, clean, newRequestKey());
+      setInput("");
+      await refreshAll(cid);
+    } catch (err) {
+      showToast(`Yanıt alınamadı: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+    } finally {
+      setBusyState(false);
+    }
+  };
+
+  const executeCard = async (card: RankedSuggestionCard) => {
+    if (!cid || busy) return;
+    setPreviewPrompt(null);
+    setBusyState(true, "Öneri genişletiliyor ve yerel modelde çalıştırılıyor...");
+    try {
+      await api.executeSuggestion(cid, card.id, newRequestKey());
+      await refreshAll(cid);
+    } catch (err) {
+      showToast(`Çalıştırma hatası: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+    } finally {
+      setBusyState(false);
+    }
+  };
+
+  const refreshCards = async (
+    turnId: string,
+    opts: {
+      pinnedIdsOverride?: string[];
+      excludeIntents?: string[];
+      excludeLabels?: string[];
+      style?: SuggestionStyle;
+      toastMsg?: string;
+    } = {},
+  ) => {
+    if (!cid || busy) return;
+    setBusyState(true, "Alternatif öneriler yerel modelden üretiliyor...");
+    try {
+      await api.refreshSuggestions(cid, turnId, {
+        pinned_ids: opts.pinnedIdsOverride ?? pinnedSuggestionIds,
+        exclude_intents: opts.excludeIntents ?? [],
+        exclude_labels: opts.excludeLabels ?? [],
+        ...(opts.style ? { style: opts.style } : {}),
+      });
+      await refreshAll(cid);
+      showToast(opts.toastMsg ?? "Alternatif öneriler üretildi.");
+    } catch (err) {
+      showToast(`Yenileme hatası: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+    } finally {
+      setBusyState(false);
+    }
+  };
+
+  const openPreview = async (card: RankedSuggestionCard) => {
+    if (!cid) return;
+    try {
+      const prev = await api.previewSuggestion(cid, card.id);
+      setPreviewPrompt(prev);
+      setInspectorOpen(true);
+      setInspectorTab("prompt");
+      showToast("Prompt önizlemesi Inspector'da açıldı.");
+    } catch (err) {
+      showToast(`Önizleme alınamadı: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+    }
+  };
+
+  const toggleMsgPin = async (msgId: string, currentlyPinned: boolean) => {
+    if (!cid) return;
+    try {
+      await api.pinMessage(cid, msgId, !currentlyPinned);
+      await refreshConversation(cid);
+      showToast(currentlyPinned ? "Mesaj çıpası kaldırıldı." : "Mesaj bağlam çıpası olarak sabitlendi.");
+    } catch (err) {
+      showToast(`Sabitleme güncellenemedi: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+    }
+  };
+
+  const handleRate = async (card: RankedSuggestionCard, rating: 1 | -1) => {
+    if (!cid || !latest) return;
+    if (!enabled) {
+      setFbPrompt({ card, rating });
+      return;
+    }
+    if (rating === -1) {
+      try {
+        await api.feedback(cid, card.id, -1);
+      } catch {
+        // continue refreshing
+      }
+      const nextPinned = pinnedSuggestionIds.filter((p) => p !== card.id);
+      setPinnedSuggestionIds(nextPinned);
+      await refreshCards(latest.turn_id, {
+        pinnedIdsOverride: nextPinned,
+        excludeIntents: [card.intent],
+        excludeLabels: [card.label],
+        toastMsg: "Olumsuz geri bildirim kaydedildi; yeni aday getirildi.",
+      });
+    } else {
+      try {
+        await api.feedback(cid, card.id, 1);
+        await refreshConversation(cid);
+        showToast("Olumlu geri bildirim kaydedildi.");
+      } catch (err) {
+        showToast(`Geri bildirim hatası: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+      }
+    }
+  };
+
+  const enableConsentAndRate = async () => {
+    if (!cid || !fbPrompt) return;
+    const pending = fbPrompt;
+    setBusyState(true, "Davranışsal öğrenme açılıyor...");
+    try {
+      await api.resetLearning(cid, true);
+      setLastConsent(true);
+      await api.feedback(cid, pending.card.id, pending.rating);
+      setFbPrompt(null);
+      if (pending.rating === -1 && latest && latest.status === "complete") {
+        const nextPinned = pinnedSuggestionIds.filter((p) => p !== pending.card.id);
+        setPinnedSuggestionIds(nextPinned);
+        await api.refreshSuggestions(cid, latest.turn_id, {
+          pinned_ids: nextPinned,
+          exclude_intents: [pending.card.intent],
+          exclude_labels: [pending.card.label],
+        });
+        await refreshAll(cid);
+        showToast("Öğrenme açıldı, geri bildirim kaydedildi ve yeni aday getirildi.");
+      } else {
+        await refreshAll(cid);
+        showToast("Öğrenme açıldı ve geri bildiriminiz kaydedildi.");
+      }
+    } catch (err) {
+      showToast(`Hata: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+    } finally {
+      setBusyState(false);
+    }
+  };
+
+  return (
+    <div className="if-stack">
+      {/* Top Status & Action Strip */}
+      <div className="if-between">
+        <span className="if-pill if-pill-accent">
+          {mName} · {provLbl} · {modeLbl} · Strateji: {dash(config?.suggestion_style)} · Öğrenme:{" "}
+          {enabled ? "Açık" : "Kapalı"}
+        </span>
+
+        <div className="if-row">
+          <button type="button" className="if-btn if-btn-sm" onClick={() => setInspectorOpen(!inspectorOpen)}>
+            {inspectorOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+            <span>{inspectorOpen ? "Inspector'ı kapat" : "Canlı Boru Hattı"}</span>
+          </button>
+
+          <div style={{ position: "relative" }}>
+            <button
+              type="button"
+              className="if-btn if-btn-sm if-btn-primary"
+              disabled={busy || !apiOk}
+              onClick={() => setNewConvOpen((v) => !v)}
+            >
+              <Plus size={14} />
+              <span>Yeni konuşma</span>
+            </button>
+            {newConvOpen && (
+              <div
+                className="if-panel if-stack"
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: "calc(100% + 6px)",
+                  width: 260,
+                  zIndex: 30,
+                  gap: 10,
+                }}
+              >
+                <label className="if-row" style={{ fontSize: 13, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={newConsent}
+                    onChange={(e) => setNewConsent(e.target.checked)}
+                  />
+                  <span>Davranışsal öğrenmeye izin ver</span>
+                </label>
+                <div className="if-row">
+                  <button
+                    type="button"
+                    className="if-btn if-btn-primary if-btn-sm"
+                    style={{ flex: 1 }}
+                    disabled={busy}
+                    onClick={() => void createNewConversation()}
+                  >
+                    Oluştur
+                  </button>
+                  <button type="button" className="if-btn if-btn-sm" onClick={() => setNewConvOpen(false)}>
+                    Vazgeç
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {!apiOk && <div className="if-alert-danger">Yerel API erişilemiyor: {dash(apiError)}</div>}
+
+      {apiOk && config && !config.model_loaded && (
+        <div className="if-alert-warn if-between">
+          <span>
+            Yerel LLM şu an yüklü değil ({dash(config.model_error)}). Sahte/demo yanıt üretilmez; Model
+            yöneticisinden yerel bir model seçip uygulayın.
+          </span>
+          <button type="button" className="if-btn if-btn-primary if-btn-sm" onClick={() => setPage("P07")}>
+            Model yöneticisine git (P07)
+          </button>
+        </div>
+      )}
+
+      {/* Interactive 3D Neural Pipeline Core Strip */}
+      <PipelineCore3D
+        enabled={enable3D}
+        height={205}
+        busy={busy}
+        modelName={mName}
+        modelLoaded={Boolean(config?.model_loaded)}
+        fidelity={analysis?.fidelity ?? null}
+        budget={analysis?.budget ?? null}
+        suggestions={latest?.suggestions ?? []}
+        activeIntent={activeIntent}
+        turnCount={health?.runtime?.turn_count}
+        theme={resolvedTheme}
+      />
+
+      {apiOk && (!cid || !conversationData) ? (
+        <div className="if-panel" style={{ textAlign: "center", padding: "36px 20px" }}>
+          <h3 style={{ margin: "0 0 6px" }}>Henüz aktif bir konuşma yok</h3>
+          <p className="if-muted" style={{ margin: "0 0 14px" }}>
+            Başlamak için sağ üstteki <strong>Yeni konuşma</strong> düğmesini kullanın.
+          </p>
+          <button
+            type="button"
+            className="if-btn if-btn-primary"
+            disabled={busy}
+            onClick={() => void createNewConversation()}
+          >
+            + Yeni konuşma başlat
+          </button>
+        </div>
+      ) : (
+        <div className={`if-chat-layout ${inspectorOpen ? "with-inspector" : ""}`}>
+          <div className="if-stack">
+            {/* Messages Thread */}
+            {messages.length === 0 ? (
+              <div className="if-panel" style={{ textAlign: "center", padding: "32px 20px" }}>
+                <h3 style={{ margin: "0 0 6px" }}>{mName} Çalışma Alanı</h3>
+                <p className="if-muted" style={{ margin: 0 }}>
+                  Aşağıya bir soru yazın; yerel model yanıtı ve bağlama özel 3 takip adımı otomatik hazırlanır.
+                </p>
+              </div>
+            ) : (
+              <div className="if-stack" style={{ gap: 10 }}>
+                {messages.map((msg, idx) => {
+                  const isPinned = pinnedMsgSet.has(msg.id);
+                  const isLastAssistant = msg.role === "assistant" && idx === messages.length - 1;
+                  const lat = typeof latestRunMeta.latency_ms === "number" ? latestRunMeta.latency_ms : null;
+                  const tps =
+                    typeof latestRunMeta.tokens_per_second_end_to_end === "number"
+                      ? latestRunMeta.tokens_per_second_end_to_end
+                      : null;
+
+                  return (
+                    <div key={msg.id} className={`if-msg ${msg.role}`}>
+                      <div className="if-between">
+                        <div className="if-row" style={{ gap: 8 }}>
+                          <strong style={{ fontSize: 11.5, letterSpacing: "0.05em", color: "var(--if-muted)" }}>
+                            {msg.role === "user" ? "SEN" : `INTENTFLOW · ${mName.toUpperCase()}`}
+                          </strong>
+                          {isPinned && <span className="if-pin-pill">Sabitli (Çıpa)</span>}
+                        </div>
+                        <div className="if-row" style={{ gap: 8 }}>
+                          {msg.created_at && (
+                            <small className="if-muted mono">{msg.created_at.slice(11, 16)}</small>
+                          )}
+                          <button
+                            type="button"
+                            className={`if-btn if-btn-xs ${isPinned ? "if-btn-primary" : ""}`}
+                            disabled={busy}
+                            onClick={() => void toggleMsgPin(msg.id, isPinned)}
+                          >
+                            <Pin size={11} />
+                            <span>{isPinned ? "Sabitli (Çıpa)" : "Sabitle"}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="if-msg-body">{msg.content}</div>
+                      {isLastAssistant && (lat !== null || tps !== null) && (
+                        <div className="if-muted mono" style={{ fontSize: 11.5, marginTop: 8 }}>
+                          {[
+                            lat !== null ? `${(lat / 1000).toFixed(1)} sn` : null,
+                            tps !== null ? `${tps.toFixed(1)} token/sn` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Last Expanded Prompt Summary Banner */}
+            {latest?.expanded_prompt && showPromptBanner && (
+              <div className="if-panel-soft if-between">
+                <div>
+                  <small style={{ color: "var(--if-accent)", fontWeight: 750 }}>SON GENİŞLETİLEN PROMPT</small>
+                  <div className="if-muted" style={{ fontSize: 12 }}>
+                    Şablon: {dash(latest.expanded_prompt.template_version)} · Token:{" "}
+                    {dash(latest.expanded_prompt.token_count)}
+                  </div>
+                </div>
+                <button type="button" className="if-btn if-btn-sm" onClick={() => setPage("P04")}>
+                  Prompt laboratuvarında incele (P04)
+                </button>
+              </div>
+            )}
+
+            {/* v3 Suggestions Bar */}
+            {latest && latest.status === "complete" && latest.suggestions.length === 3 && (
+              <div className="if-panel if-stack">
+                {sugView === "hidden" ? (
+                  <div className="if-between">
+                    <span className="if-muted">
+                      Sonraki adımlar gizlendi (
+                      <strong>
+                        3 aday{pinnedSuggestionIds.length > 0 ? ` · ${pinnedSuggestionIds.length} sabit` : ""}
+                      </strong>
+                      )
+                    </span>
+                    <button type="button" className="if-btn if-btn-sm" onClick={() => setSugView("wide")}>
+                      Önerileri göster
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="if-between">
+                      <div>
+                        <strong style={{ fontSize: 15 }}>Sonraki adımlar</strong>
+                        <div className="if-muted" style={{ fontSize: 12 }}>
+                          3 aday{pinnedSuggestionIds.length > 0 ? ` · ${pinnedSuggestionIds.length} sabit` : ""} ·
+                          Strateji: {dash(config?.suggestion_style)}
+                        </div>
+                      </div>
+
+                      <div className="if-row" style={{ gap: 8 }}>
+                        <div className="if-segmented" aria-label="Öneri stratejisi">
+                          {(["Dengeli", "Akademik", "Uygulamalı"] as const).map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              disabled={busy}
+                              className={`if-seg-btn ${config?.suggestion_style === s ? "active" : ""}`}
+                              onClick={() => {
+                                if (config?.suggestion_style !== s) {
+                                  void refreshCards(latest.turn_id, {
+                                    style: s,
+                                    toastMsg: `Strateji '${s}' olarak güncellendi ve yeni öneriler üretildi.`,
+                                  });
+                                }
+                              }}
+                            >
+                              {s}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="if-segmented" aria-label="Görünüm modu">
+                          {(
+                            [
+                              ["Geniş", "wide"],
+                              ["Kompakt", "compact"],
+                              ["Gizle", "hidden"],
+                            ] as ReadonlyArray<[string, SugViewMode]>
+                          ).map(([lbl, mode]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              disabled={busy}
+                              className={`if-seg-btn ${sugView === mode ? "active" : ""}`}
+                              onClick={() => setSugView(mode)}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          className="if-btn if-btn-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            if (pinnedSuggestionIds.length >= 3) {
+                              showToast("3 öneri de sabitli; yenilemek için en az birinin sabitlemesini kaldırın.");
+                            } else {
+                              void refreshCards(latest.turn_id, {
+                                toastMsg: "Alternatif öneriler yerel modelden üretildi.",
+                              });
+                            }
+                          }}
+                        >
+                          <RefreshCw size={13} />
+                          <span>Farklı öneriler</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {fbPrompt && !enabled && (
+                      <div className="if-alert-warn if-between">
+                        <span>
+                          Geri bildirimle sıralamayı kişiselleştirmek için Davranışsal Öğrenme'yi etkinleştirin.
+                        </span>
+                        <div className="if-row">
+                          <button
+                            type="button"
+                            className="if-btn if-btn-primary if-btn-sm"
+                            disabled={busy}
+                            onClick={() => void enableConsentAndRate()}
+                          >
+                            Öğrenmeyi etkinleştir ve kaydet
+                          </button>
+                          <button type="button" className="if-btn if-btn-sm" onClick={() => setFbPrompt(null)}>
+                            Vazgeç
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div
+                      className={inspectorOpen || sugView === "compact" ? "if-stack" : "if-grid-3"}
+                      style={{ gap: 10 }}
+                    >
+                      {latest.suggestions.map((card, rIdx) => (
+                        <SuggestionCard
+                          key={card.id}
+                          card={card}
+                          rankIdx={rIdx}
+                          isPinned={pinnedSuggestionIds.includes(card.id)}
+                          showScores={showScores}
+                          compact={sugView === "compact"}
+                          outputFormat={dash(config?.output_format)}
+                          maxPromptTokens={config?.MAX_PROMPT_TOKENS ?? "-"}
+                          busy={busy}
+                          onExecute={(c) => void executeCard(c)}
+                          onEdit={(c) => {
+                            setDraftEditText(c.label);
+                            setDraftEditOpen(true);
+                            showToast("Öneri düzenleme kutusuna aktarıldı.");
+                          }}
+                          onTogglePin={(c) => {
+                            setPinnedSuggestionIds((prev) => {
+                              if (prev.includes(c.id)) {
+                                showToast("Sabitleme kaldırıldı.");
+                                return prev.filter((id) => id !== c.id);
+                              }
+                              showToast("Öneri sabitlendi; yenilemede korunur.");
+                              return [...prev, c.id];
+                            });
+                          }}
+                          onPreview={(c) => void openPreview(c)}
+                          onRate={(c, r) => void handleRate(c, r)}
+                          onDismiss={(c) => {
+                            const nextPinned = pinnedSuggestionIds.filter((id) => id !== c.id);
+                            setPinnedSuggestionIds(nextPinned);
+                            void refreshCards(latest.turn_id, {
+                              pinnedIdsOverride: nextPinned,
+                              excludeIntents: [c.intent],
+                              excludeLabels: [c.label],
+                              toastMsg: "Öneri kaldırıldı; yerine yeni aday getirildi.",
+                            });
+                          }}
+                        />
+                      ))}
+                    </div>
+
+                    <div>
+                      <button
+                        type="button"
+                        className="if-btn if-btn-xs"
+                        onClick={() => setShowJsonTrace((v) => !v)}
+                      >
+                        {showJsonTrace ? "JSON izlerini gizle" : "Öneri ve model izleri (JSON)"}
+                      </button>
+                      {showJsonTrace && (
+                        <pre className="if-code" style={{ marginTop: 8 }}>
+                          {JSON.stringify({ suggestions: latest.suggestions, model_runs: latest.model_runs }, null, 2)}
+                        </pre>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {latest && latest.status === "suggestions_failed" && (
+              <div className="if-alert-warn">
+                Yanıt kaydedildi ancak üç geçerli takip önerisi üretilemedi: {dash(latest.error_code)}
+              </div>
+            )}
+
+            {/* Inline Draft Edit Box */}
+            {draftEditOpen && (
+              <div className="if-panel if-stack" style={{ gap: 10 }}>
+                <strong>Öneriyi düzenle ve gönder</strong>
+                <textarea
+                  className="if-textarea"
+                  rows={3}
+                  value={draftEditText}
+                  onChange={(e) => setDraftEditText(e.target.value)}
+                />
+                <div className="if-row">
+                  <button
+                    type="button"
+                    className="if-btn if-btn-primary if-btn-sm"
+                    disabled={busy || !draftEditText.trim()}
+                    onClick={() => {
+                      const q = draftEditText.trim();
+                      setDraftEditOpen(false);
+                      setDraftEditText("");
+                      void sendUserQuery(q);
+                    }}
+                  >
+                    Düzenlenen sorguyu gönder
+                  </button>
+                  <button
+                    type="button"
+                    className="if-btn if-btn-sm"
+                    onClick={() => setDraftEditOpen(false)}
+                  >
+                    Düzenlemeyi kapat
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Pending Progress Banner */}
+            {busy && (
+              <div className="if-alert-ok if-between">
+                <span>{busyLabel || "Yerel işlem sürüyor..."}</span>
+                <span className="mono" style={{ fontSize: 12 }}>
+                  ● çalışıyor
+                </span>
+              </div>
+            )}
+
+            {/* Chat Composer (Sticky Bottom Dock) */}
+            <div className="if-composer-dock">
+              <form
+                className="if-panel if-row if-composer"
+                style={{ gap: 10, padding: 10 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendUserQuery(input);
+                }}
+              >
+                <textarea
+                  className="if-textarea"
+                  rows={2}
+                  style={{ flex: 1, resize: "vertical" }}
+                  placeholder={`${mName} modeline sorun... (Enter: gönder, Shift+Enter: yeni satır)`}
+                  value={input}
+                  disabled={busy}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendUserQuery(input);
+                    }
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="if-btn if-btn-primary"
+                  style={{ alignSelf: "stretch", paddingInline: 18 }}
+                  disabled={busy || !input.trim()}
+                >
+                  <Send size={15} />
+                  <span>Gönder</span>
+                </button>
+              </form>
+            </div>
+          </div>
+
+          {inspectorOpen && <LiveInspector latest={latest} />}
+        </div>
+      )}
+    </div>
+  );
+};
