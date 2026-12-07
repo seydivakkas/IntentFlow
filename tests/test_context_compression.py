@@ -87,6 +87,17 @@ class CompressionTests(unittest.TestCase):
         self.assertEqual(snap.fidelity["allocation"]["policy"],p.as_dict())
         self.assertEqual(snap.fidelity["constraint_recall"],1)
 
+    def test_strategy_caps_and_snapshot_evidence(self):
+        r=rows("İkili arama. Sadece Python kullan.", "Python örneği. "*100)
+        for name, maximum in (("fast",512),("balanced",900),("fidelity",1200)):
+            with self.subTest(name=name):
+                policy=ContextPolicy.from_strategy(name)
+                snap=build_context(r,self.model,self.settings,policy=policy)
+                self.assertLessEqual(snap.token_count,maximum)
+                self.assertEqual(snap.fidelity["allocation"]["policy"],policy.as_dict())
+                self.assertEqual(snap.fidelity["allocation"]["strategy_version"],"strategy.v1")
+                self.assertEqual(snap.fidelity["constraint_recall"],1)
+
     def test_no_silent_loss_when_expansion_too_small(self):
         s=build_context(rows("Sadece Python kullan.","Yanıt"),self.model,self.settings)
         with self.assertRaisesRegex(PipelineError,"EXPANSION_PROTECTED_CONTEXT_TOO_LARGE"):

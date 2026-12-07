@@ -7,42 +7,75 @@ def selected_policy():
     return st.session_state.get("context_policy_applied", ContextPolicy().as_dict())
 
 
+STRATEGY_LABELS = {"fast":"Hızlı", "balanced":"Dengeli",
+                   "fidelity":"Bilgi koruma odaklı", "custom":"Özel"}
+STRATEGY_DESCRIPTIONS = {
+    "fast":"Küçük bağlam hedefi, son cevap önceliği ve kısa geçmiş. Hız kazanımı henüz ölçülmedi.",
+    "balanced":"Orta token sınırı; son cevap ile ilgili geçmiş arasında denge hedefler.",
+    "fidelity":"En geniş izinli paket ve geçmiş önceliği. Anlamsal korunum garantisi değildir.",
+    "custom":"Bütçe ve geçmiş sınırlarını kendin belirle.",
+}
+
+
 def render_settings(disabled=False):
     current = selected_policy()
-    with st.expander("Bağlam bütçesi ve korunum", expanded=False):
-        st.caption("İkinci LLM çağrısına gönderilecek bağlam için. İlk yanıtın bütçesi değişmez.")
-        st.caption("Aktif: " + ("Otomatik" if current["mode"] == "adaptive" else "Sabit")
+    revision = st.session_state.get("context_strategy_revision", 0)
+    active_name = current.get("strategy")
+    options = ["fast", "balanced", "fidelity", "custom"]
+    with st.expander("Bağlam stratejisi, bütçe ve korunum", expanded=False):
+        st.caption("Takip analizi için geçerlidir; ilk cevap üretiminin bütçesi değişmez.")
+        st.caption("Aktif: " + STRATEGY_LABELS.get(active_name, "Önceki / özel ayar")
                    + f" · {current['min_tokens']}–{current['max_tokens']} token")
-        with st.form("context_budget_form"):
-            mode = st.radio("Bütçe modu", ["fixed", "adaptive"],
-                            index=["fixed", "adaptive"].index(current["mode"]),
-                            format_func=lambda v: {"fixed":"Sabit","adaptive":"Otomatik"}[v],
-                            horizontal=True, disabled=disabled)
-            maximum = st.number_input("Üst sınır (token)", 128, 1200,
-                                      current["max_tokens"], step=32, disabled=disabled)
-            minimum = st.number_input("Alt hedef (otomatik mod)", 128, 1200,
-                                      current["min_tokens"], step=32, disabled=disabled)
-            priority = st.radio("Ek bağlam önceliği", ["answer", "history"],
-                                index=["answer","history"].index(current["priority"]),
-                                format_func=lambda v: {"answer":"Son cevap","history":"Geçmiş"}[v],
+        strategy = st.selectbox("Sıkıştırma profili", options,
+            index=options.index(active_name) if active_name in options else 3,
+            format_func=lambda name: STRATEGY_LABELS[name],
+            key=f"context_strategy_choice_{revision}", disabled=disabled)
+        st.caption(STRATEGY_DESCRIPTIONS[strategy])
+        preset = ContextPolicy.from_strategy(strategy) if strategy != "custom" else None
+        with st.form(f"context_budget_form_{revision}_{strategy}"):
+            if preset is not None:
+                mode, minimum, maximum = preset.mode, preset.min_tokens, preset.max_tokens
+                priority, count = preset.priority, preset.history_messages
+                a,b = st.columns(2)
+                a.metric("Üst sınır", maximum)
+                b.metric("Geçmiş mesaj", count)
+                st.write("Bütçe: " + ("Adaptif" if mode == "adaptive" else "Sabit")
+                         + (" · Alt hedef: " + str(minimum) if mode == "adaptive" else ""))
+                st.write("Öncelik: " + ("Son cevap" if priority == "answer" else "Geçmiş"))
+                st.caption("Hazır profil değerleri sabittir. Değiştirmek için Özel profil seç.")
+            else:
+                mode = st.radio("Bütçe modu", ["fixed", "adaptive"],
+                                index=["fixed", "adaptive"].index(current["mode"]),
+                                format_func=lambda v: {"fixed":"Sabit","adaptive":"Otomatik"}[v],
                                 horizontal=True, disabled=disabled)
-            count = st.slider("En fazla geçmiş mesaj", 0, 12, current["history_messages"],
-                              disabled=disabled)
-            st.caption("Kısıt koruma ve tam inference bütçe denetimi zorunludur; kapatılamaz.")
-            apply = st.form_submit_button("Uygula", disabled=disabled)
+                maximum = st.number_input("Üst sınır (token)", 128, 1200,
+                                          current["max_tokens"], step=1, disabled=disabled)
+                minimum = st.number_input("Alt hedef (otomatik mod)", 128, 1200,
+                                          current["min_tokens"], step=1, disabled=disabled)
+                priority = st.radio("Ek bağlam önceliği", ["answer", "history"],
+                                    index=["answer","history"].index(current["priority"]),
+                                    format_func=lambda v: {"answer":"Son cevap","history":"Geçmiş"}[v],
+                                    horizontal=True, disabled=disabled)
+                count = st.slider("En fazla geçmiş mesaj", 0, 12, current["history_messages"],
+                                  disabled=disabled)
+            st.caption("Kısıt koruma ve tam inference bütçe denetimi tüm profillerde zorunludur.")
+            apply = st.form_submit_button("Profili uygula", disabled=disabled)
             reset = st.form_submit_button("Varsayılana dön", disabled=disabled)
         if apply:
             try:
-                p = ContextPolicy(mode, int(minimum), int(maximum), priority, count)
+                p = preset or ContextPolicy(mode, int(minimum), int(maximum), priority, count,
+                                            strategy="custom")
                 st.session_state.context_policy_applied = p.as_dict()
+                st.session_state.context_strategy_revision = revision + 1
                 st.rerun()
             except ValueError:
                 st.error("Alt hedef üst sınırı aşamaz. 128–1200 token aralığını kullan.")
         if reset:
             st.session_state.context_policy_applied = ContextPolicy().as_dict()
+            st.session_state.context_strategy_revision = revision + 1
             st.rerun()
-        st.caption("Ayarlar bu tarayıcı oturumunda saklanır ve sonraki yeni tura uygulanır. "
-                   "Kaydedilmiş eski bağlamlar değiştirilmez.")
+        st.caption("Seçim, Uygula düğmesinden sonra bu oturumdaki yeni turlara gönderilir. "
+                   "Eski kayıtlar ve model ayarları değişmez.")
 
 
 def render_evidence(latest):
@@ -55,7 +88,9 @@ def render_evidence(latest):
             return
         allocation = evidence.get("allocation")
         if allocation:
-            st.caption("Bu turdaki kayıtlı politika: " + allocation["policy"]["mode"])
+            policy = allocation["policy"]
+            st.caption("Bu turdaki kayıtlı profil: " + STRATEGY_LABELS.get(policy.get("strategy"), "Önceki / özel ayar")
+                       + " · " + policy["mode"])
             a,b,c = st.columns(3)
             a.metric("Hedef bütçe", allocation["target_tokens"])
             b.metric("Uygulanan üst sınır", allocation["effective_cap"])

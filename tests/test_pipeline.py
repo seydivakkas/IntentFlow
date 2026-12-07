@@ -88,6 +88,20 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError,"IDEMPOTENCY_KEY_CONFLICT"):
             self.s.turn(self.cid,key,query=self.query,context_policy={**policy,"max_tokens":800})
 
+    def test_named_context_strategy_roundtrip_and_conflict(self):
+        from acpqe.context_policy import ContextPolicy
+        key=uuid4().hex
+        fast=ContextPolicy.from_strategy("fast").as_dict()
+        a=self.s.turn(self.cid,key,query=self.query,context_policy=fast)
+        self.assertEqual(a["status"],"complete")
+        self.assertEqual(a["context_fidelity"]["allocation"]["policy"],fast)
+        self.assertEqual(a,self.s.turn(self.cid,key,query=self.query,context_policy=fast))
+        with self.assertRaisesRegex(PipelineError,"INVALID_CONTEXT_POLICY"):
+            self.s.turn(self.cid,uuid4().hex,query=self.query,context_policy={**fast,"max_tokens":900})
+        with self.assertRaisesRegex(PipelineError,"IDEMPOTENCY_KEY_CONFLICT"):
+            self.s.turn(self.cid,key,query=self.query,
+                        context_policy=ContextPolicy.from_strategy("balanced").as_dict())
+
     def test_stale_and_isolation(self):
         sid=self.first()["suggestions"][0]["id"]
         other=self.s.create(False)["id"]
