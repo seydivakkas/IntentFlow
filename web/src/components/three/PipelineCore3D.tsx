@@ -171,13 +171,15 @@ const NeuralCoreScene: React.FC<CoreSceneProps> = ({ busy, coreColor, budget, su
         ))}
       </group>
 
-      {/* 3 Live Ranked Suggestion Satellites */}
+      {/* Live Ranked Suggestion Satellites (1–5) */}
       <group ref={satGroupRef}>
-        {suggestions.slice(0, 3).map((card, idx) => {
-          const angle = (idx * 2 * Math.PI) / 3 + 0.5;
+        {suggestions.slice(0, 5).map((card, idx, arr) => {
+          const satCount = Math.max(1, arr.length);
+          const angle = (idx * 2 * Math.PI) / satCount + 0.5;
           const radius = 3.25 - Math.min(0.65, card.score * 0.6);
-          const y = 0.65 + card.score * 0.6 - idx * 0.22;
-          const color = satColors[idx] ?? "#2dd4bf";
+          const y = 0.65 + card.score * 0.6 - idx * 0.16;
+          const extendedColors = [...satColors, "#38bdf8", "#f472b6"];
+          const color = extendedColors[idx] ?? "#2dd4bf";
           return (
             <mesh
               key={card.id}
@@ -303,7 +305,7 @@ export const PipelineCore3D: React.FC<PipelineCore3DProps> = ({
 
         <div className="if-3d-footer">
           <span className="if-3d-hud-pill" style={{ maxWidth: "70%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {hoverInfo ?? "Sürükleyerek döndürün · 6 Modül + 4 Bütçe Halkası + 3 Aday Uydusu"}
+            {hoverInfo ?? `Sürükleyerek döndürün · 6 Modül + 4 Bütçe Halkası + ${suggestions.length || 0} Aday Uydusu`}
           </span>
           <span className="if-3d-hud-pill">
             Öneri: {suggestions.length || "-"} · Tur: {turnCount ?? "-"}

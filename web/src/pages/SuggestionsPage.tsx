@@ -9,6 +9,7 @@ export const SuggestionsPage: React.FC = () => {
   const {
     cid,
     health,
+    config,
     conversationData,
     busy,
     setBusyState,
@@ -79,7 +80,7 @@ export const SuggestionsPage: React.FC = () => {
         <div className="if-tile">
           <div className="if-tile-label">Aday</div>
           <div className="if-tile-val">{suggestions.length || "-"}</div>
-          <div className="if-tile-sub">Başarılı turda sabit 3</div>
+          <div className="if-tile-sub">Aktif hedef: {config?.NUM_SUGGESTIONS ?? suggestions.length} kart (1–5)</div>
         </div>
         <div className="if-tile">
           <div className="if-tile-label">Ranking</div>

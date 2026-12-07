@@ -79,7 +79,14 @@ export const api = {
   refreshSuggestions: (
     cid: string,
     tid: string,
-    body: { pinned_ids: string[]; exclude_intents: string[]; exclude_labels: string[]; style?: string },
+    body: {
+      pinned_ids: string[];
+      exclude_intents: string[];
+      exclude_labels: string[];
+      style?: string;
+      count?: number;
+      preserve_existing?: boolean;
+    },
   ) => request<TurnResponse>("POST", `/v1/conversations/${cid}/turns/${tid}/suggestions/refresh`, body),
   pinMessage: (cid: string, mid: string, pinned: boolean) =>
     request<{ conversation_id: string; pinned_message_ids: string[] }>(

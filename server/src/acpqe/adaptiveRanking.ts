@@ -59,8 +59,8 @@ export function rankSuggestions(
   } = {},
 ): RankedSuggestion[] {
   const distinctIntents = new Set(candidates.map((c) => c.intent));
-  if (candidates.length !== 3 || distinctIntents.size !== 3) {
-    throw new PipelineError("RANK_REQUIRES_THREE_DISTINCT");
+  if (candidates.length < 1 || candidates.length > 5 || distinctIntents.size !== candidates.length) {
+    throw new PipelineError("RANK_REQUIRES_DISTINCT_CANDIDATES");
   }
   const w = normalizeWeights(opts.weights);
   const minObs = Math.max(1, Math.floor(opts.minObservations ?? 3));

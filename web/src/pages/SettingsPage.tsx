@@ -37,6 +37,7 @@ interface DraftState {
   MAX_RESPONSE_TOKENS: number;
   MAX_SUGGESTION_TOKENS: number;
   MAX_PROMPT_TOKENS: number;
+  NUM_SUGGESTIONS: number;
   suggestion_style: SuggestionStyle;
   output_format: OutputFormat;
   intent_threshold: number;
@@ -93,6 +94,7 @@ export const SettingsPage: React.FC = () => {
       MAX_RESPONSE_TOKENS: config.MAX_RESPONSE_TOKENS,
       MAX_SUGGESTION_TOKENS: config.MAX_SUGGESTION_TOKENS,
       MAX_PROMPT_TOKENS: config.MAX_PROMPT_TOKENS,
+      NUM_SUGGESTIONS: config.NUM_SUGGESTIONS,
       suggestion_style: config.suggestion_style,
       output_format: config.output_format,
       intent_threshold: config.intent_threshold,
@@ -131,6 +133,7 @@ export const SettingsPage: React.FC = () => {
       MAX_RESPONSE_TOKENS: draft.MAX_RESPONSE_TOKENS,
       MAX_SUGGESTION_TOKENS: draft.MAX_SUGGESTION_TOKENS,
       MAX_PROMPT_TOKENS: draft.MAX_PROMPT_TOKENS,
+      NUM_SUGGESTIONS: draft.NUM_SUGGESTIONS,
       suggestion_style: draft.suggestion_style,
       output_format: draft.output_format,
       intent_threshold: draft.intent_threshold,
@@ -166,6 +169,7 @@ export const SettingsPage: React.FC = () => {
       MAX_RESPONSE_TOKENS: config.MAX_RESPONSE_TOKENS,
       MAX_SUGGESTION_TOKENS: config.MAX_SUGGESTION_TOKENS,
       MAX_PROMPT_TOKENS: config.MAX_PROMPT_TOKENS,
+      NUM_SUGGESTIONS: config.NUM_SUGGESTIONS,
       suggestion_style: config.suggestion_style,
       output_format: config.output_format,
       intent_threshold: config.intent_threshold,
@@ -231,6 +235,7 @@ export const SettingsPage: React.FC = () => {
         MAX_RESPONSE_TOKENS: defs.MAX_RESPONSE_TOKENS,
         MAX_SUGGESTION_TOKENS: defs.MAX_SUGGESTION_TOKENS,
         MAX_PROMPT_TOKENS: defs.MAX_PROMPT_TOKENS,
+        NUM_SUGGESTIONS: defs.NUM_SUGGESTIONS,
         suggestion_style: defs.suggestion_style,
         output_format: defs.output_format,
         intent_threshold: defs.intent_threshold,
@@ -590,8 +595,27 @@ export const SettingsPage: React.FC = () => {
           <div>
             <h3 style={{ margin: "0 0 4px" }}>Next Query Generation &amp; Prompt Expansion</h3>
             <small className="if-muted">
-              Takip önerisi sayısı: {config.NUM_SUGGESTIONS} (sabit) · Şablon: {config.PROMPT_TEMPLATE_VERSION}
+              Takip önerisi kart sayısı: {draft.NUM_SUGGESTIONS} (1–5 arası ayarlanabilir) · Şablon:{" "}
+              {config.PROMPT_TEMPLATE_VERSION}
             </small>
+          </div>
+          <div>
+            <div className="if-between" style={{ fontSize: 12.5, marginBottom: 6 }}>
+              <label>Takip önerisi kart sayısı (NUM_SUGGESTIONS)</label>
+              <strong className="mono">{draft.NUM_SUGGESTIONS} kart</strong>
+            </div>
+            <div className="if-segmented" aria-label="Takip kart sayısı">
+              {([1, 2, 3, 4, 5] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={`if-seg-btn mono ${draft.NUM_SUGGESTIONS === n ? "active" : ""}`}
+                  onClick={() => update("NUM_SUGGESTIONS", n)}
+                >
+                  {n} kart
+                </button>
+              ))}
+            </div>
           </div>
           <div className="if-grid-2">
             <div>

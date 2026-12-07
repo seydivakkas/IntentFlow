@@ -64,6 +64,7 @@ const ConfigPatchSchema = z
   .object({
     MODEL_PROVIDER: z.string().nullable().optional(),
     OLLAMA_MODEL: z.string().nullable().optional(),
+    NUM_SUGGESTIONS: z.number().int().min(1).max(5).nullable().optional(),
     suggestion_style: z.string().nullable().optional(),
     output_format: z.string().nullable().optional(),
     MODEL_PATH: z.string().nullable().optional(),
@@ -108,10 +109,12 @@ const FidelityInjectSchema = z
 
 const RefreshSuggestionsSchema = z
   .object({
-    pinned_ids: z.array(z.string()).max(3).default([]),
+    pinned_ids: z.array(z.string()).max(5).default([]),
     exclude_intents: z.array(z.string()).max(24).default([]),
     exclude_labels: z.array(z.string()).max(24).default([]),
     style: z.string().nullable().optional(),
+    count: z.number().int().min(1).max(5).nullable().optional(),
+    preserve_existing: z.boolean().optional(),
   })
   .strict();
 
@@ -371,6 +374,8 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
         excludeIntents: body.exclude_intents,
         excludeLabels: body.exclude_labels,
         style: body.style ?? undefined,
+        count: body.count ?? undefined,
+        preserveExisting: body.preserve_existing ?? false,
       });
     },
   );

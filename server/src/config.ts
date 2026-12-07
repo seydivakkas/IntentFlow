@@ -212,6 +212,7 @@ export function computeConfigHash(cfg: RuntimeConfigData): string {
 const ALLOWED_PATCH_KEYS = new Set([
   "MODEL_PROVIDER",
   "OLLAMA_MODEL",
+  "NUM_SUGGESTIONS",
   "suggestion_style",
   "output_format",
   "MODEL_PATH",
@@ -250,6 +251,9 @@ export function mergeValidatedConfig(
     merged[key] = value;
   }
 
+  if (typeof merged.NUM_SUGGESTIONS !== "number" || !Number.isInteger(merged.NUM_SUGGESTIONS) || merged.NUM_SUGGESTIONS < 1 || merged.NUM_SUGGESTIONS > 5) {
+    throw new PipelineError("INVALID_SUGGESTION_COUNT");
+  }
   if (!VALID_SUGGESTION_STYLES.includes(merged.suggestion_style as RuntimeConfigData["suggestion_style"])) {
     throw new PipelineError("INVALID_SUGGESTION_STYLE");
   }

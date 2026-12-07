@@ -625,13 +625,17 @@ pre,
 /* Chat Workspace */
 .if-chat-layout {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
 
+.if-chat-layout > * {
+  min-width: 0;
+}
+
 .if-chat-layout.with-inspector {
-  grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(290px, 340px);
 }
 
 .if-msg {
@@ -675,6 +679,25 @@ pre,
 
 [data-theme="light"] .if-composer {
   box-shadow: 0 -6px 20px rgba(19, 32, 48, 0.09), var(--if-shadow);
+}
+
+.if-sugg-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(225px, 1fr);
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scroll-snap-type: x proximity;
+}
+
+.if-sugg-row.compact {
+  grid-auto-columns: minmax(195px, 1fr);
+}
+
+.if-sugg-row > .if-sugg-card {
+  scroll-snap-align: start;
+  min-width: 0;
 }
 
 .if-sugg-card {

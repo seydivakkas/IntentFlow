@@ -229,18 +229,28 @@ export class Service {
         .prepare(
           `SELECT q.id,q.label,q.intent,q.source,r.score,r.rank,r.features
            FROM candidate_queries q JOIN ranking_results r ON r.candidate_id=q.id
-           WHERE q.turn_id=? ORDER BY r.rank`,
+           WHERE q.turn_id=? ORDER BY r.rank, r.score DESC, r.rowid`,
         )
         .all(tid) as Array<Record<string, unknown>>
-    ).map((r) => ({
-      id: String(r.id),
-      label: String(r.label),
-      intent: String(r.intent) as IntentKey,
-      source: String(r.source),
-      score: Number(r.score),
-      rank: Number(r.rank),
-      features: JSON.parse(String(r.features)),
-    })) as RankedSuggestionCard[];
+    )
+      .map((r) => {
+        const feat = JSON.parse(String(r.features)) as Record<string, unknown>;
+        const displayRank =
+          typeof feat.display_rank === "number" && Number.isInteger(feat.display_rank) && feat.display_rank >= 1
+            ? feat.display_rank
+            : Number(r.rank);
+        return {
+          id: String(r.id),
+          label: String(r.label),
+          intent: String(r.intent) as IntentKey,
+          source: String(r.source),
+          score: Number(r.score),
+          rank: displayRank,
+          features: feat,
+        };
+      })
+      .sort((a, b) => a.rank - b.rank || b.score - a.score)
+      .map((card, idx) => ({ ...card, rank: idx + 1 })) as unknown as RankedSuggestionCard[];
 
     const promptRow = c.prepare("SELECT payload FROM expanded_prompts WHERE turn_id=?").get(tid) as
       | { payload: string }
@@ -726,8 +736,10 @@ export class Service {
           intent: prep.priorIntent,
         });
         intent = await predictIntent(snap, runStage, this.runtimeCfg.intent_threshold);
+        const targetCount = Math.max(1, Math.min(5, this.runtimeCfg.NUM_SUGGESTIONS));
         const proposals = await generateCandidates(snap, intent, this.model, this.runtimeCfg, runStage, {
           style: this.runtimeCfg.suggestion_style,
+          count: targetCount,
         });
         ranked = rankSuggestions(proposals, snap, intent, historyAfterAnswer.stats, {
           weights: this.runtimeCfg.ranking_weights,
@@ -781,12 +793,13 @@ export class Service {
                       q.source,
                       q.schema_version,
                     );
+                    const storedRank = Math.min(3, Math.max(1, card.rank));
                     c.prepare("INSERT INTO ranking_results VALUES(?,?,?,?,?,?)").run(
                       uid(),
                       q.id,
                       card.score,
-                      card.rank,
-                      canonicalJson(card.features),
+                      storedRank,
+                      canonicalJson({ ...card.features, display_rank: card.rank }),
                       card.schema_version,
                     );
                     this.recordEvent(c, cid, prep.convo, q, "impression", tid);
@@ -794,7 +807,7 @@ export class Service {
                   c.exec("RELEASE save_candidates");
                   c.prepare("UPDATE turns SET status='complete' WHERE id=?").run(tid);
                   this.db.audit(c, tid, "turn_completed", {
-                    candidate_count: 3,
+                    candidate_count: ranked.length,
                     expanded: prep.expanded !== null,
                   });
                 } catch (e) {
@@ -848,6 +861,8 @@ export class Service {
       excludeIntents?: string[];
       excludeLabels?: string[];
       style?: string;
+      count?: number;
+      preserveExisting?: boolean;
     } = {},
   ): Promise<TurnResponse> {
     return this.mutex.run(async () => {
@@ -858,11 +873,22 @@ export class Service {
           if (!latest || String(latest.id) !== tid || String(latest.status) !== "complete") {
             throw new PipelineError("STALE_SUGGESTION");
           }
+          let cfgChanged = false;
           if (opts.style !== undefined) {
             if (!VALID_SUGGESTION_STYLES.includes(opts.style as RuntimeConfigData["suggestion_style"])) {
               throw new PipelineError("INVALID_SUGGESTION_STYLE");
             }
             this.runtimeCfg.suggestion_style = opts.style as RuntimeConfigData["suggestion_style"];
+            cfgChanged = true;
+          }
+          if (opts.count !== undefined) {
+            if (!Number.isInteger(opts.count) || opts.count < 1 || opts.count > 5) {
+              throw new PipelineError("INVALID_SUGGESTION_COUNT");
+            }
+            this.runtimeCfg.NUM_SUGGESTIONS = opts.count;
+            cfgChanged = true;
+          }
+          if (cfgChanged) {
             this.configId = computeConfigHash(this.runtimeCfg);
             c.prepare("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)").run(
               this.configId,
@@ -872,6 +898,7 @@ export class Service {
             this.db.audit(c, uid(), "runtime_config_updated", this.runtimeCfg);
           }
 
+          const targetCount = Math.max(1, Math.min(5, this.runtimeCfg.NUM_SUGGESTIONS));
           const snapRow = c.prepare("SELECT id, payload FROM context_snapshots WHERE turn_id=?").get(tid) as
             | { id: string; payload: string }
             | undefined;
@@ -885,7 +912,7 @@ export class Service {
             .prepare(
               `SELECT q.id, q.label, q.intent, q.source, q.schema_version
                FROM candidate_queries q JOIN ranking_results r ON r.candidate_id=q.id
-               WHERE q.turn_id=? ORDER BY r.rank`,
+               WHERE q.turn_id=? ORDER BY r.rank, r.score DESC, r.rowid`,
             )
             .all(tid) as Array<Record<string, unknown>>;
           const allTurnLabels = (
@@ -893,18 +920,54 @@ export class Service {
           ).map((r) => r.label);
 
           const pinnedSet = new Set(opts.pinnedIds ?? []);
-          const kept: CandidateQuery[] = existingRows
-            .filter((r) => pinnedSet.has(String(r.id)))
-            .slice(0, 3)
-            .map((r) => ({
-              id: String(r.id),
-              label: String(r.label),
-              intent: String(r.intent) as IntentKey,
-              source: String(r.source),
-              schema_version: Number(r.schema_version ?? SCHEMA_VERSION),
-            }));
+          const toCandidate = (r: Record<string, unknown>): CandidateQuery => ({
+            id: String(r.id),
+            label: String(r.label),
+            intent: String(r.intent) as IntentKey,
+            source: String(r.source),
+            schema_version: Number(r.schema_version ?? SCHEMA_VERSION),
+          });
+          const pinnedCards = existingRows.filter((r) => pinnedSet.has(String(r.id))).map(toCandidate);
+          const unpinnedCards = existingRows.filter((r) => !pinnedSet.has(String(r.id))).map(toCandidate);
+          const kept: CandidateQuery[] = (
+            opts.preserveExisting ? [...pinnedCards, ...unpinnedCards] : pinnedCards
+          ).slice(0, targetCount);
 
-          if (kept.length === 3) {
+          const snap = JSON.parse(snapRow.payload) as ContextSnapshot;
+          const intentObj = JSON.parse(predRow.payload) as IntentResult;
+          const stats = this.behaviorStats(c, cid, convo);
+
+          if (kept.length >= targetCount) {
+            const trimmed = kept.slice(0, targetCount);
+            const reRanked = rankSuggestions(trimmed, snap, intentObj, stats, {
+              weights: this.runtimeCfg.ranking_weights,
+              minObservations: this.runtimeCfg.min_observations,
+              smoothing: this.runtimeCfg.smoothing,
+              style: this.runtimeCfg.suggestion_style,
+              pinnedIds: pinnedSet,
+            });
+            c.exec("SAVEPOINT trim_candidates");
+            try {
+              c.prepare(
+                "DELETE FROM ranking_results WHERE candidate_id IN (SELECT id FROM candidate_queries WHERE turn_id=?)",
+              ).run(tid);
+              for (const card of reRanked) {
+                const storedRank = Math.min(3, Math.max(1, card.rank));
+                c.prepare("INSERT INTO ranking_results VALUES(?,?,?,?,?,?)").run(
+                  uid(),
+                  card.candidate.id,
+                  card.score,
+                  storedRank,
+                  canonicalJson({ ...card.features, display_rank: card.rank }),
+                  card.schema_version,
+                );
+              }
+              c.exec("RELEASE trim_candidates");
+            } catch (e) {
+              c.exec("ROLLBACK TO trim_candidates");
+              c.exec("RELEASE trim_candidates");
+              throw e;
+            }
             return { done: this.buildTurnResponse(c, tid) };
           }
 
@@ -912,11 +975,13 @@ export class Service {
             done: null,
             convo,
             predId: predRow.id,
-            snap: JSON.parse(snapRow.payload) as ContextSnapshot,
-            intentObj: JSON.parse(predRow.payload) as IntentResult,
+            snap,
+            intentObj,
             kept,
+            userPinnedSet: pinnedSet,
+            targetCount,
             allTurnLabels,
-            stats: this.behaviorStats(c, cid, convo),
+            stats,
           };
         },
         { write: true },
@@ -924,7 +989,7 @@ export class Service {
 
       if (prep.done) return prep.done;
 
-      const needed = 3 - prep.kept.length;
+      const needed = prep.targetCount - prep.kept.length;
       const banIntents = new Set<string>([...(opts.excludeIntents ?? []), ...prep.kept.map((k) => k.intent)]);
       const banLabels = [...(opts.excludeLabels ?? []), ...prep.allTurnLabels];
 
@@ -958,7 +1023,7 @@ export class Service {
         minObservations: this.runtimeCfg.min_observations,
         smoothing: this.runtimeCfg.smoothing,
         style: this.runtimeCfg.suggestion_style,
-        pinnedIds: keptIds,
+        pinnedIds: prep.userPinnedSet,
       });
 
       return this.db.transaction(
@@ -984,12 +1049,13 @@ export class Service {
                   q.schema_version,
                 );
               }
+              const storedRank = Math.min(3, Math.max(1, card.rank));
               c.prepare("INSERT INTO ranking_results VALUES(?,?,?,?,?,?)").run(
                 uid(),
                 q.id,
                 card.score,
-                card.rank,
-                canonicalJson(card.features),
+                storedRank,
+                canonicalJson({ ...card.features, display_rank: card.rank }),
                 card.schema_version,
               );
               if (!keptIds.has(q.id)) {

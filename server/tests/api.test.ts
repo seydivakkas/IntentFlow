@@ -244,6 +244,59 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(refreshed.suggestions).toHaveLength(3);
       expect(refreshed.suggestions.some((s: { id: string }) => s.id === firstSuggId)).toBe(true);
 
+      // 6b. Expand suggestion count from 3 -> 5 (preserving existing 3) and shrink 5 -> 2 instantaneously
+      const expand5Res = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/turns/${t1.turn_id}/suggestions/refresh`,
+        headers: localHeaders,
+        payload: {
+          pinned_ids: [firstSuggId],
+          exclude_intents: [],
+          exclude_labels: [],
+          count: 5,
+          preserve_existing: true,
+        },
+      });
+      expect(expand5Res.statusCode).toBe(200);
+      const expanded5 = expand5Res.json();
+      expect(expanded5.suggestions).toHaveLength(5);
+      expect(expanded5.suggestions.map((s: { rank: number }) => s.rank)).toEqual([1, 2, 3, 4, 5]);
+      expect(expanded5.suggestions.some((s: { id: string }) => s.id === firstSuggId)).toBe(true);
+
+      const shrink2Res = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/turns/${t1.turn_id}/suggestions/refresh`,
+        headers: localHeaders,
+        payload: {
+          pinned_ids: [firstSuggId],
+          exclude_intents: [],
+          exclude_labels: [],
+          count: 2,
+          preserve_existing: true,
+        },
+      });
+      expect(shrink2Res.statusCode).toBe(200);
+      const shrunk2 = shrink2Res.json();
+      expect(shrunk2.suggestions).toHaveLength(2);
+      expect(shrunk2.suggestions.map((s: { rank: number }) => s.rank)).toEqual([1, 2]);
+      expect(shrunk2.suggestions.some((s: { id: string }) => s.id === firstSuggId)).toBe(true);
+
+      // Restore count to 3 before subsequent turn assertion
+      const restore3Res = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/turns/${t1.turn_id}/suggestions/refresh`,
+        headers: localHeaders,
+        payload: {
+          pinned_ids: [firstSuggId],
+          exclude_intents: [],
+          exclude_labels: [],
+          count: 3,
+          preserve_existing: true,
+        },
+      });
+      expect(restore3Res.statusCode).toBe(200);
+      expect(restore3Res.json().suggestions).toHaveLength(3);
+
       // 7. Submit feedback (+1)
       const fbRes = await app.inject({
         method: "POST",

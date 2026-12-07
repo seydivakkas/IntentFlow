@@ -127,6 +127,8 @@ export const ChatPage: React.FC = () => {
       excludeIntents?: string[];
       excludeLabels?: string[];
       style?: SuggestionStyle;
+      count?: number;
+      preserveExisting?: boolean;
       toastMsg?: string;
     } = {},
   ) => {
@@ -138,6 +140,8 @@ export const ChatPage: React.FC = () => {
         exclude_intents: opts.excludeIntents ?? [],
         exclude_labels: opts.excludeLabels ?? [],
         ...(opts.style ? { style: opts.style } : {}),
+        ...(opts.count !== undefined ? { count: opts.count } : {}),
+        ...(opts.preserveExisting ? { preserve_existing: true } : {}),
       });
       await refreshAll(cid);
       showToast(opts.toastMsg ?? "Alternatif öneriler üretildi.");
@@ -421,15 +425,16 @@ export const ChatPage: React.FC = () => {
               </div>
             )}
 
-            {/* v3 Suggestions Bar */}
-            {latest && latest.status === "complete" && latest.suggestions.length === 3 && (
+            {/* v3 Suggestions Bar — always left-to-right cards directly below prompt/reply, configurable 1–5 */}
+            {latest && latest.status === "complete" && latest.suggestions.length > 0 && (
               <div className="if-panel if-stack">
                 {sugView === "hidden" ? (
                   <div className="if-between">
                     <span className="if-muted">
                       Sonraki adımlar gizlendi (
                       <strong>
-                        3 aday{pinnedSuggestionIds.length > 0 ? ` · ${pinnedSuggestionIds.length} sabit` : ""}
+                        {latest.suggestions.length} aday
+                        {pinnedSuggestionIds.length > 0 ? ` · ${pinnedSuggestionIds.length} sabit` : ""}
                       </strong>
                       )
                     </span>
@@ -443,12 +448,39 @@ export const ChatPage: React.FC = () => {
                       <div>
                         <strong style={{ fontSize: 15 }}>Sonraki adımlar</strong>
                         <div className="if-muted" style={{ fontSize: 12 }}>
-                          3 aday{pinnedSuggestionIds.length > 0 ? ` · ${pinnedSuggestionIds.length} sabit` : ""} ·
-                          Strateji: {dash(config?.suggestion_style)}
+                          {latest.suggestions.length} aday
+                          {pinnedSuggestionIds.length > 0 ? ` · ${pinnedSuggestionIds.length} sabit` : ""} · Strateji:{" "}
+                          {dash(config?.suggestion_style)}
                         </div>
                       </div>
 
                       <div className="if-row" style={{ gap: 8 }}>
+                        <div className="if-segmented" aria-label="Takip kart sayısı (1-5)">
+                          {([1, 2, 3, 4, 5] as const).map((n) => {
+                            const activeCount = config?.NUM_SUGGESTIONS ?? latest.suggestions.length;
+                            return (
+                              <button
+                                key={n}
+                                type="button"
+                                disabled={busy}
+                                title={`${n} takip kartı`}
+                                className={`if-seg-btn mono ${activeCount === n ? "active" : ""}`}
+                                onClick={() => {
+                                  if (activeCount !== n || latest.suggestions.length !== n) {
+                                    void refreshCards(latest.turn_id, {
+                                      count: n,
+                                      preserveExisting: true,
+                                      toastMsg: `Takip kartı sayısı ${n} olarak güncellendi.`,
+                                    });
+                                  }
+                                }}
+                              >
+                                {n}
+                              </button>
+                            );
+                          })}
+                        </div>
+
                         <div className="if-segmented" aria-label="Öneri stratejisi">
                           {(["Dengeli", "Akademik", "Uygulamalı"] as const).map((s) => (
                             <button
@@ -495,8 +527,11 @@ export const ChatPage: React.FC = () => {
                           className="if-btn if-btn-sm"
                           disabled={busy}
                           onClick={() => {
-                            if (pinnedSuggestionIds.length >= 3) {
-                              showToast("3 öneri de sabitli; yenilemek için en az birinin sabitlemesini kaldırın.");
+                            const targetN = config?.NUM_SUGGESTIONS ?? latest.suggestions.length;
+                            if (pinnedSuggestionIds.length >= targetN) {
+                              showToast(
+                                `${targetN} önerinin tamamı sabitli; yenilemek için en az birinin sabitlemesini kaldırın.`,
+                              );
                             } else {
                               void refreshCards(latest.turn_id, {
                                 toastMsg: "Alternatif öneriler yerel modelden üretildi.",
@@ -531,10 +566,7 @@ export const ChatPage: React.FC = () => {
                       </div>
                     )}
 
-                    <div
-                      className={inspectorOpen || sugView === "compact" ? "if-stack" : "if-grid-3"}
-                      style={{ gap: 10 }}
-                    >
+                    <div className={`if-sugg-row ${sugView === "compact" ? "compact" : ""}`}>
                       {latest.suggestions.map((card, rIdx) => (
                         <SuggestionCard
                           key={card.id}

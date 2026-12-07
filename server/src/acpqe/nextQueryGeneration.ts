@@ -154,6 +154,7 @@ export async function generateCandidates(
       let system = fillLabels(SUGGESTIONS[1], allowedIntents);
       if (count !== 3) {
         system = system.replace("TAM ÜÇ", `TAM ${count}`);
+        system += `\nÖNEMLİ: JSON dizisinde eksiksiz TAM ${count} nesne bulunmalıdır.`;
       }
       const hint = STYLE_HINTS[style] ?? "";
       if (hint) system += "\n" + hint;
