@@ -5,10 +5,15 @@ from uuid import uuid4
 import streamlit as st
 from backend.client import LocalAPIError
 from frontend.common import (
+    COMPRESSION_LABELS,
+    STRATEGY_LABELS,
     active_config,
     api,
+    budget_4lane_bar,
+    fidelity_meter_html,
     footer,
     html,
+    load_context_analysis,
     load_export,
     page_header,
     pill,
@@ -145,7 +150,43 @@ def _open_preview(conv_id: str, card_id: str) -> None:
         st.error("Prompt önizlemesi alınamadı: " + str(exc))
 
 
-def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
+def _prompt_section_html(title: str, body: str) -> str:
+    sec_cls = "if-psec if-psec-shield" if "SADAKAT KALKANI" in str(title).upper() else "if-psec"
+    return (
+        f"<div class='{sec_cls}'>"
+        f"<div class='if-psec-title'>{safe_html(title)}</div>"
+        f"<div class='if-psec-body'>{safe_html(body)}</div>"
+        "</div>"
+    )
+
+
+def _toggle_fidelity_term(conv_id: str, term: str, action: str) -> None:
+    try:
+        api().call(
+            "POST",
+            f"/v1/conversations/{conv_id}/fidelity/inject",
+            {"term": term, "action": action},
+        )
+        prev_obj = st.session_state.get("preview_prompt")
+        if prev_obj and prev_obj.get("suggestion_id"):
+            try:
+                st.session_state.preview_prompt = api().call(
+                    "GET",
+                    f"/v1/conversations/{conv_id}/suggestions/{prev_obj['suggestion_id']}/preview",
+                )
+            except LocalAPIError:
+                pass
+        st.session_state.toast_msg = (
+            "Terim Sadakat Kalkanı'na eklendi."
+            if action == "add"
+            else "Terim Sadakat Kalkanı'ndan kaldırıldı."
+        )
+        st.rerun()
+    except LocalAPIError as exc:
+        st.toast(f"Sadakat Kalkanı güncellenemedi: {exc}")
+
+
+def _render_inspector(conv_id: str, latest_turn: dict | None, analysis: dict | None) -> None:
     with st.container(border=True):
         st.subheader("Canlı Boru Hattı")
         focus = st.session_state.get("inspector_focus", "Bağlam")
@@ -182,6 +223,94 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
                     f"<small>Sonraki niyet: <b>{safe_html(next_lbl)}</b> · Token: {safe_html(tok_txt)}</small>"
                     "</div>"
                 )
+
+            if isinstance(analysis, dict) and analysis:
+                strat_key = analysis.get("strategy")
+                strat_lbl = STRATEGY_LABELS.get(str(strat_key), dash(strat_key))
+                comp_key = analysis.get("compression_level")
+                comp_lbl = COMPRESSION_LABELS.get(str(comp_key), dash(comp_key))
+                comp_trig = bool(analysis.get("compression_triggered"))
+                fill_raw = analysis.get("fill_pct")
+                thresh_raw = analysis.get("compression_threshold_pct")
+                fill_val = float(fill_raw) if isinstance(fill_raw, (int, float)) else None
+                if comp_trig and fill_val is not None and isinstance(thresh_raw, (int, float)) and fill_val >= float(thresh_raw):
+                    comp_note = f"{comp_lbl} · Oto-tetiklendi"
+                elif comp_trig:
+                    comp_note = f"{comp_lbl} · Aktif"
+                else:
+                    comp_note = comp_lbl
+                fill_txt = f"Doluluk %{fill_val:.1f}" if fill_val is not None else "Doluluk -"
+                thresh_txt = f"Eşik %{int(thresh_raw)}" if isinstance(thresh_raw, (int, float)) else "Eşik -"
+                if fill_val is None:
+                    fill_cls = "if-fid-ok"
+                elif fill_val >= 90.0:
+                    fill_cls = "if-fid-drop"
+                elif comp_trig or (isinstance(thresh_raw, (int, float)) and fill_val >= float(thresh_raw)):
+                    fill_cls = "if-fid-warn"
+                else:
+                    fill_cls = "if-fid-ok"
+                pin_cnt = len(analysis.get("pinned_message_ids") or [])
+                html(
+                    "<div class='if-panel-soft'>"
+                    f"<div class='if-card-head'><small>BAĞLAM TOPOLOJİSİ</small><span class='{fill_cls}'>{safe_html(fill_txt)}</span></div>"
+                    f"<div style='font-size:12.5px;font-weight:650;margin-bottom:3px'>{safe_html(strat_lbl)}</div>"
+                    f"<small>Sıkıştırma: <b>{safe_html(comp_note)}</b> · {safe_html(thresh_txt)} · Çıpa: <b>{pin_cnt}</b></small>"
+                    "</div>"
+                )
+            else:
+                html("<div class='if-panel-soft'><small>Bağlam topolojisi: -</small></div>")
+
+            fid_obj = analysis.get("fidelity") if isinstance(analysis, dict) else None
+            html(fidelity_meter_html(fid_obj))
+
+            if isinstance(analysis, dict):
+                fid_items = (fid_obj or {}).get("items") or []
+                injected_list = [str(t) for t in (analysis.get("injected_terms") or []) if str(t).strip()]
+                injected_set = set(injected_list)
+                dropped_seen: set[str] = set()
+                dropped_items: list[dict] = []
+                for it in fid_items:
+                    if not isinstance(it, dict) or it.get("in_context"):
+                        continue
+                    term_s = str(it.get("term") or "").strip()
+                    if not term_s or term_s in dropped_seen:
+                        continue
+                    dropped_seen.add(term_s)
+                    dropped_items.append(it)
+
+                if dropped_items:
+                    st.caption("Pencere dışına düşen terimler")
+                    for d_idx, it in enumerate(dropped_items):
+                        term_s = str(it.get("term") or "").strip()
+                        kind_s = dash(it.get("kind"))
+                        is_inj = bool(it.get("injected")) or (term_s in injected_set)
+                        c_term, c_btn = st.columns([2.1, 1], vertical_alignment="center")
+                        with c_term:
+                            chip_cls = "if-fid-chip if-fid-warn" if is_inj else "if-fid-chip if-fid-drop"
+                            html(f"<span class='{chip_cls}'>{safe_html(term_s)}</span> <small>({safe_html(kind_s)})</small>")
+                        with c_btn:
+                            if is_inj:
+                                if st.button("Kaldır", key=f"insp_fid_rm_{d_idx}", use_container_width=True):
+                                    _toggle_fidelity_term(conv_id, term_s, "remove")
+                            else:
+                                if st.button("+Ekle", key=f"insp_fid_add_{d_idx}", type="primary", use_container_width=True):
+                                    _toggle_fidelity_term(conv_id, term_s, "add")
+
+                extra_injected = [t for t in injected_list if t not in dropped_seen]
+                if extra_injected:
+                    st.caption("Aktif Sadakat Kalkanı terimleri")
+                    for e_idx, term_s in enumerate(extra_injected):
+                        c_term, c_btn = st.columns([2.1, 1], vertical_alignment="center")
+                        with c_term:
+                            html(f"<span class='if-fid-chip if-fid-ok'>{safe_html(term_s)}</span>")
+                        with c_btn:
+                            if st.button("Kaldır", key=f"insp_fid_inj_rm_{e_idx}", use_container_width=True):
+                                _toggle_fidelity_term(conv_id, term_s, "remove")
+
+            budget_4lane_bar(analysis.get("budget") if isinstance(analysis, dict) else None)
+
+            if snap:
+                snap_data = snap.get("data") or {}
                 lines = []
                 for item in snap_data.get("history") or []:
                     lines.append(f"{item.get('role', 'user')}: {item.get('content', '')}")
@@ -191,8 +320,8 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
                     lines.append(f"assistant: {snap_data['answer']}")
                 if lines:
                     st.code("\n".join(lines), language=None, wrap_lines=True)
-                if st.button("Tam bağlam analizi (P02)", key="insp_go_ctx", use_container_width=True):
-                    st.switch_page("views/context.py")
+            if st.button("Tam bağlam analizi (P02)", key="insp_go_ctx", use_container_width=True):
+                st.switch_page("views/context.py")
 
         with t_rank:
             sugg = (latest_turn or {}).get("suggestions") or []
@@ -239,12 +368,7 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
                     f"Token: {dash(exp.get('token_count'))}"
                 )
                 for title, body in parse_prompt_sections(exp.get("text", "")):
-                    html(
-                        "<div class='if-psec'>"
-                        f"<div class='if-psec-title'>{safe_html(title)}</div>"
-                        f"<div class='if-psec-body'>{safe_html(body)}</div>"
-                        "</div>"
-                    )
+                    html(_prompt_section_html(title, body))
                 if st.button(
                     "Bu öneriyi şimdi çalıştır",
                     key="insp_exec_preview",
@@ -270,13 +394,8 @@ def _render_inspector(conv_id: str, latest_turn: dict | None) -> None:
                         f"Son çalıştırılan · Şablon: {dash(expanded_data.get('template_version'))} · "
                         f"Token: {dash(expanded_data.get('token_count'))}"
                     )
-                    for title, body in parse_prompt_sections(expanded_data.get("text", ""))[:4]:
-                        html(
-                            "<div class='if-psec'>"
-                            f"<div class='if-psec-title'>{safe_html(title)}</div>"
-                            f"<div class='if-psec-body'>{safe_html(body)}</div>"
-                            "</div>"
-                        )
+                    for title, body in parse_prompt_sections(expanded_data.get("text", "")):
+                        html(_prompt_section_html(title, body))
                     if st.button("Prompt laboratuvarı (P04)", key="insp_go_prompt", use_container_width=True):
                         st.switch_page("views/prompt.py")
 
@@ -395,6 +514,8 @@ latest = data.get("latest")
 enabled = bool(data["conversation"]["consent"])
 messages = data.get("messages") or []
 latest_run_meta = latest_metrics((latest or {}).get("model_runs"))
+analysis = load_context_analysis(cid)
+pinned_msg_ids = set((analysis or {}).get("pinned_message_ids") or [])
 
 # Keep pinned_ids scoped to current turn suggestions
 current_sugg_ids = {c["id"] for c in (latest or {}).get("suggestions") or []}
@@ -418,11 +539,14 @@ with main_col:
         total_msgs = len(messages)
         for idx, row in enumerate(messages):
             role = row["role"]
+            msg_id = row.get("id")
+            is_msg_pinned = bool(msg_id and msg_id in pinned_msg_ids)
             ts = str(row.get("created_at") or "")[11:16]
             avatar = ":material/person:" if role == "user" else ":material/auto_awesome:"
             with st.chat_message(role, avatar=avatar):
                 sender = "SEN" if role == "user" else f"INTENTFLOW · {m_name.upper()}"
-                html(f"<div class='if-msg-meta'><span>{safe_html(sender)}</span><small>{safe_html(ts)}</small></div>")
+                pin_badge = "<span class='if-pin-pill'>Sabitli (Çıpa)</span>" if is_msg_pinned else ""
+                html(f"<div class='if-msg-meta'><span>{safe_html(sender)}{pin_badge}</span><small>{safe_html(ts)}</small></div>")
                 st.text(row["content"])
                 if role != "user" and idx == total_msgs - 1 and latest_run_meta:
                     lat = latest_run_meta.get("latency_ms")
@@ -434,6 +558,23 @@ with main_col:
                         parts.append(f"{tps:.1f} token/sn")
                     if parts:
                         st.caption(" · ".join(parts))
+                if msg_id:
+                    pin_lbl = "Sabitli (Çıpa)" if is_msg_pinned else "Sabitle"
+                    if st.button(pin_lbl, key=f"msg_pin_{msg_id}"):
+                        try:
+                            api().call(
+                                "POST",
+                                f"/v1/conversations/{cid}/messages/{msg_id}/pin",
+                                {"pinned": not is_msg_pinned},
+                            )
+                            st.session_state.toast_msg = (
+                                "Mesaj çıpası kaldırıldı."
+                                if is_msg_pinned
+                                else "Mesaj bağlam çıpası olarak sabitlendi."
+                            )
+                            st.rerun()
+                        except LocalAPIError as exc:
+                            st.toast(f"Sabitleme güncellenemedi: {exc}")
 
     if latest:
         expanded = latest.get("expanded_prompt")
@@ -562,7 +703,7 @@ with main_col:
 
 if insp_col is not None:
     with insp_col:
-        _render_inspector(cid, latest)
+        _render_inspector(cid, latest, analysis)
 
 render_pending_banner("btm")
 

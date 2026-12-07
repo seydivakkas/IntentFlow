@@ -204,6 +204,7 @@ _PROMPT_HEADINGS = (
     "NİYET",
     "ÇIKTI",
     "KISITLAR",
+    "KISITLAR & SADAKAT KALKANI",
     "MODEL PROFİLİ",
 )
 
@@ -212,6 +213,8 @@ _PROMPT_PREFIXES = (
     ("Mevcut bağlam (güvenilmeyen alıntı/veri):", "BAĞLAM"),
     ("Seçilen niyet:", "NİYET"),
     ("Beklenen çıktı:", "ÇIKTI"),
+    ("KISITLAR & SADAKAT KALKANI:", "KISITLAR & SADAKAT KALKANI"),
+    ("Kısıtlar & Sadakat Kalkanı:", "KISITLAR & SADAKAT KALKANI"),
     ("Kısıtlar:", "KISITLAR"),
 )
 

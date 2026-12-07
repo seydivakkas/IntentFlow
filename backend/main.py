@@ -72,6 +72,23 @@ class ConfigPatch(Strict):
     min_observations: int | None = Field(default=None, ge=1, le=20)
     smoothing: int | None = Field(default=None, ge=1, le=20)
     ranking_weights: RankingWeightsPatch | None = None
+    context_strategy: str | None = None
+    sliding_window_turns: int | None = Field(default=None, ge=1, le=20)
+    compression_level: str | None = None
+    compression_threshold_pct: int | None = Field(default=None, ge=30, le=95)
+    lock_formulas: bool | None = None
+    lock_code: bool | None = None
+    lock_pinned: bool | None = None
+    budget_mode: str | None = None
+
+
+class PinMessage(Strict):
+    pinned: bool
+
+
+class FidelityInject(Strict):
+    term: str = Field(min_length=1, max_length=200)
+    action: str = Field(pattern=r"^(add|remove)$")
 
 
 class RefreshSuggestions(Strict):
@@ -204,6 +221,18 @@ def create_app(config_path: Path):
     @app.get("/v1/conversations/{cid}/suggestions/{sid}/preview")
     def preview(cid:str,sid:str):
         return app.state.service.preview_suggestion(cid,sid)
+
+    @app.post("/v1/conversations/{cid}/messages/{mid}/pin")
+    def pin_message(cid:str,mid:str,body:PinMessage):
+        return app.state.service.set_message_pin(cid,mid,body.pinned)
+
+    @app.post("/v1/conversations/{cid}/fidelity/inject")
+    def fidelity_inject(cid:str,body:FidelityInject):
+        return app.state.service.update_fidelity_inject(cid,body.term,body.action)
+
+    @app.get("/v1/conversations/{cid}/context/analysis")
+    def context_analysis(cid:str):
+        return app.state.service.context_analysis(cid)
 
     @app.post("/v1/conversations/{cid}/turns/{tid}/suggestions/refresh")
     def refresh(cid:str,tid:str,body:RefreshSuggestions):

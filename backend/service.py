@@ -69,6 +69,14 @@ class Service:
                 "learned": 35,
                 "novelty": 10,
             },
+            "context_strategy": "anchor_recent",
+            "sliding_window_turns": 4,
+            "compression_level": "none",
+            "compression_threshold_pct": 75,
+            "lock_formulas": True,
+            "lock_code": True,
+            "lock_pinned": True,
+            "budget_mode": "auto_shift",
         }
         self.runtime_cfg = json.loads(json.dumps(self._defaults))
         with self.db.transaction(write=True) as c:
@@ -106,6 +114,9 @@ class Service:
             "N_GPU_LAYERS", "MAX_CONTEXT_TOKENS", "MAX_RESPONSE_TOKENS",
             "MAX_PROMPT_TOKENS", "MAX_SUGGESTION_TOKENS", "MAX_INPUT_CHARS",
             "intent_threshold", "min_observations", "smoothing", "ranking_weights",
+            "context_strategy", "sliding_window_turns",
+            "compression_level", "compression_threshold_pct",
+            "lock_formulas", "lock_code", "lock_pinned", "budget_mode",
         }
         for key, value in patch.items():
             if key not in allowed or value is None:
@@ -173,6 +184,21 @@ class Service:
         if sum(clean_rw.values()) <= 0:
             raise PipelineError("INVALID_RANKING_WEIGHTS")
         merged["ranking_weights"] = clean_rw
+        if merged.get("context_strategy") not in context.VALID_STRATEGIES:
+            raise PipelineError("INVALID_CONTEXT_STRATEGY")
+        swt = merged.get("sliding_window_turns")
+        if isinstance(swt, bool) or not isinstance(swt, int) or not (1 <= swt <= 20):
+            raise PipelineError("INVALID_SLIDING_WINDOW_TURNS")
+        if merged.get("compression_level") not in context.VALID_COMPRESSIONS:
+            raise PipelineError("INVALID_COMPRESSION_LEVEL")
+        ctp = merged.get("compression_threshold_pct")
+        if isinstance(ctp, bool) or not isinstance(ctp, int) or not (30 <= ctp <= 95):
+            raise PipelineError("INVALID_COMPRESSION_THRESHOLD")
+        for lock_key in ("lock_formulas", "lock_code", "lock_pinned"):
+            if not isinstance(merged.get(lock_key), bool):
+                raise PipelineError("INVALID_CONTEXT_LOCK")
+        if merged.get("budget_mode") not in context.VALID_BUDGET_MODES:
+            raise PipelineError("INVALID_BUDGET_MODE")
         return merged
 
     def create(self, consent):
@@ -223,18 +249,139 @@ class Service:
                   (uid(), tid, self.config_id, stage, message_id, expanded_id,
                    json_text(result.metrics), digest(result.text), now()))
 
+    def _pinned_message_ids(self, c, cid: str) -> list[str]:
+        row = c.execute(
+            "SELECT redacted_payload FROM audit_logs WHERE correlation_id=? AND event_type='context_pins_updated' ORDER BY rowid DESC LIMIT 1",
+            (cid,),
+        ).fetchone()
+        if not row:
+            return []
+        try:
+            payload = json.loads(row[0])
+        except ValueError:
+            return []
+        raw = payload.get("pinned_message_ids") if isinstance(payload, dict) else None
+        if not isinstance(raw, list):
+            return []
+        return list(dict.fromkeys(str(x) for x in raw if isinstance(x, str) and x.strip()))
+
+    def _injected_terms(self, c, cid: str) -> list[str]:
+        row = c.execute(
+            "SELECT redacted_payload FROM audit_logs WHERE correlation_id=? AND event_type='fidelity_shield_updated' ORDER BY rowid DESC LIMIT 1",
+            (cid,),
+        ).fetchone()
+        if not row:
+            return []
+        try:
+            payload = json.loads(row[0])
+        except ValueError:
+            return []
+        raw = payload.get("injected_terms") if isinstance(payload, dict) else None
+        if not isinstance(raw, list):
+            return []
+        return list(dict.fromkeys(" ".join(str(x).split()).strip() for x in raw if isinstance(x, str) and x.strip()))
+
+    def _latest_intent(self, c, cid: str) -> str | None:
+        row = c.execute(
+            """SELECT p.payload
+               FROM intent_predictions p
+               JOIN context_snapshots s ON s.id = p.snapshot_id
+               JOIN turns t ON t.id = s.turn_id
+               WHERE t.conversation_id = ?
+               ORDER BY t.rowid DESC
+               LIMIT 1""",
+            (cid,),
+        ).fetchone()
+        if not row:
+            return None
+        try:
+            payload = json.loads(row[0])
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return payload.get("next_intent") or payload.get("current") or None
+
+    def set_message_pin(self, cid: str, mid: str, pinned: bool) -> dict:
+        with self.lock, self.db.transaction(write=True) as c:
+            self.db.conversation(c, cid)
+            msg = c.execute(
+                "SELECT id FROM messages WHERE id=? AND conversation_id=?",
+                (mid, cid),
+            ).fetchone()
+            if msg is None:
+                raise PipelineError("MESSAGE_NOT_FOUND")
+            current = self._pinned_message_ids(c, cid)
+            if pinned:
+                if mid not in current:
+                    current.append(mid)
+            else:
+                current = [x for x in current if x != mid]
+            self.db.audit(c, cid, "context_pins_updated", {"pinned_message_ids": current})
+            return {"conversation_id": cid, "pinned_message_ids": current}
+
+    def update_fidelity_inject(self, cid: str, term: str, action: str) -> dict:
+        clean = " ".join(str(term or "").split()).strip()
+        if not clean or len(clean) > 200:
+            raise PipelineError("INVALID_FIDELITY_TERM")
+        if action not in ("add", "remove"):
+            raise PipelineError("INVALID_FIDELITY_ACTION")
+        with self.lock, self.db.transaction(write=True) as c:
+            self.db.conversation(c, cid)
+            current = self._injected_terms(c, cid)
+            norm = clean.casefold()
+            if action == "add":
+                if not any(x.casefold() == norm for x in current):
+                    if len(current) >= 32:
+                        raise PipelineError("FIDELITY_SHIELD_LIMIT")
+                    current.append(clean)
+            else:
+                current = [x for x in current if x.casefold() != norm]
+            self.db.audit(c, cid, "fidelity_shield_updated", {"injected_terms": current})
+            return {"conversation_id": cid, "injected_terms": current}
+
+    def context_analysis(self, cid: str) -> dict:
+        with self.lock, self.db.transaction() as c:
+            self.db.conversation(c, cid)
+            rows = self.db.history(c, cid, 100)
+            pinned_ids = self._pinned_message_ids(c, cid)
+            injected = self._injected_terms(c, cid)
+            latest_intent = self._latest_intent(c, cid)
+            active = self._active_settings()
+            cfg_copy = dict(self.runtime_cfg)
+        return context.analyze_context(
+            rows,
+            self.model,
+            active,
+            conversation_id=cid,
+            cfg=cfg_copy,
+            intent=latest_intent,
+            pinned_message_ids=pinned_ids,
+            injected_terms=injected,
+        )
+
     def _answer_messages(self, c, cid, query):
-        # Only whole earlier turns; preserve latest user and system instruction.
-        rows = self.db.history(c, cid, 20)
-        history = [{"role": r["role"], "content": r["content"]} for r in rows]
+        # Only whole earlier turns; preserve latest user, system instruction, and pinned turns.
+        rows = self.db.history(c, cid, 40)
+        history = [{"id": r["id"], "role": r["role"], "content": r["content"]} for r in rows]
         if history and history[-1]["role"] == "user":
             raise PipelineError("INCOMPLETE_HISTORY")
         while history and history[0]["role"] != "user":
             history.pop(0)
         active = self._active_settings()
+        pinned_set = set(self._pinned_message_ids(c, cid)) if self.runtime_cfg.get("lock_pinned", True) else set()
         while history and sum(len(r["content"]) for r in history) + len(query) + len(ANSWER[1]) > active.MAX_INPUT_CHARS:
-            del history[:2]
-        return [{"role": "system", "content": ANSWER[1]}, *history, {"role": "user", "content": query}]
+            evict_pair = None
+            for idx in range(0, len(history) - 1, 2):
+                if history[idx]["id"] not in pinned_set and history[idx + 1]["id"] not in pinned_set:
+                    evict_pair = idx
+                    break
+            if evict_pair is not None:
+                del history[evict_pair : evict_pair + 2]
+            else:
+                del history[:2]
+        clean_history = [{"role": r["role"], "content": r["content"]} for r in history]
+        return [{"role": "system", "content": ANSWER[1]}, *clean_history, {"role": "user", "content": query}]
 
     def _candidate(self, c, cid, sid):
         row = c.execute("""SELECT q.*,s.id AS snapshot_id,s.payload AS snapshot
@@ -285,6 +432,9 @@ class Service:
                 raise PipelineError("CONVERSATION_TURN_LIMIT_EXPORT_OR_NEW")
             tid, expanded_id, expanded, selected, previous = uid(), None, None, None, None
             latest = self._latest(c, cid)
+            pinned_ids = self._pinned_message_ids(c, cid)
+            injected_terms = self._injected_terms(c, cid)
+            prior_intent = self._latest_intent(c, cid)
             if suggestion_id is not None:
                 previous, selected = self._candidate(c, cid, suggestion_id)
                 if not latest or previous["turn_id"] != latest["id"] or latest["status"] != "complete":
@@ -293,6 +443,7 @@ class Service:
                 expanded = expansion.expand(
                     selected, snap, self.model, active,
                     output_format=self.runtime_cfg.get("output_format"),
+                    injected_terms=injected_terms,
                 )
                 query = selected.label
                 prompt = [{"role":"system","content":ANSWER[1]},{"role":"user","content":expanded.text}]
@@ -332,7 +483,22 @@ class Service:
             # Save answer and successful analysis traces even when no valid triple is produced.
             # Candidate rows/ranks/impressions commit together or not at all.
             try:
-                snap = context.build_context(self.db.history(c,cid,20), self.model,active,self._stats(c,cid,convo))
+                snap = context.build_context(
+                    self.db.history(c, cid, 100),
+                    self.model,
+                    active,
+                    self._stats(c, cid, convo),
+                    strategy=self.runtime_cfg.get("context_strategy", "anchor_recent"),
+                    sliding_window_turns=self.runtime_cfg.get("sliding_window_turns", 4),
+                    compression_level=self.runtime_cfg.get("compression_level", "none"),
+                    compression_threshold_pct=self.runtime_cfg.get("compression_threshold_pct", 75),
+                    lock_formulas=self.runtime_cfg.get("lock_formulas", True),
+                    lock_code=self.runtime_cfg.get("lock_code", True),
+                    lock_pinned=self.runtime_cfg.get("lock_pinned", True),
+                    pinned_message_ids=pinned_ids,
+                    budget_mode=self.runtime_cfg.get("budget_mode", "auto_shift"),
+                    intent=prior_intent,
+                )
                 snap_id = uid()
                 c.execute("INSERT INTO context_snapshots VALUES(?,?,?,?,?,?,?)",
                           (snap_id,tid,assistant_id,snap.schema_version,json_text(obj(snap)),snap.input_hash,snap.token_count))
@@ -379,12 +545,14 @@ class Service:
             previous, selected = self._candidate(c, cid, sid)
             snap = ContextSnapshot(**json.loads(previous["snapshot"]))
             active = self._active_settings()
+            injected_terms = self._injected_terms(c, cid)
             expanded = expansion.expand(
                 selected,
                 snap,
                 self.model,
                 active,
                 output_format=self.runtime_cfg.get("output_format"),
+                injected_terms=injected_terms,
             )
             return {
                 "schema_version": 1,
@@ -392,6 +560,7 @@ class Service:
                 "label": selected.label,
                 "intent": selected.intent,
                 "output_format": self.runtime_cfg.get("output_format"),
+                "injected_terms": injected_terms,
                 "expanded_prompt": obj(expanded),
             }
 

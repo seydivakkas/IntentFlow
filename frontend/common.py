@@ -10,6 +10,24 @@ from frontend.formatting import dash, intent_label, model_display_name, safe_htm
 
 THEME_LABELS = {"light": "Gündüz", "dark": "Gece", "auto": "Sistem"}
 
+STRATEGY_LABELS = {
+    "sliding_window": "Sliding Window (Son N tur)",
+    "anchor_recent": "Anchor + Recent (Çıpa + Güncel)",
+    "semantic_weighted": "Semantic / Citation-Weighted",
+    "hierarchical_tree": "Hierarchical Summary Tree",
+}
+
+COMPRESSION_LABELS = {
+    "none": "None (Ham)",
+    "extractive": "Extractive Key-Facts",
+    "abstractive": "Abstractive Synthesis",
+}
+
+BUDGET_MODE_LABELS = {
+    "auto_shift": "Niyet-Adaptif (Auto-Shift)",
+    "manual": "Sabit (Manual)",
+}
+
 
 @st.cache_resource
 def settings() -> Settings:
@@ -150,6 +168,15 @@ def load_export(cid: str) -> dict | None:
         return None
 
 
+def load_context_analysis(cid: str) -> dict | None:
+    if not cid:
+        return None
+    try:
+        return api().call("GET", f"/v1/conversations/{cid}/context/analysis")
+    except LocalAPIError:
+        return None
+
+
 def require_conversation() -> tuple[str, dict]:
     ctx = view()
     if not ctx.get("api_ok"):
@@ -235,6 +262,122 @@ def stacked_bar(part_a: int, part_b: int, total: int, label_a: str, label_b: str
         f"<span class='if-legend-item'><i class='if-legend-dot' style='background:var(--if-button)'></i>Kalan: <b class='num'>{rem}</b></span>"
         "</div>"
         + alert_html
+    )
+
+
+def budget_4lane_bar(budget: dict | None) -> None:
+    lanes = (
+        ("system_fidelity", "Sistem & Sadakat Kısıtları", "var(--if-cnov)"),
+        ("chat_context", "Sohbet Bağlamı", "var(--if-crel)"),
+        ("prompt_expansion", "Prompt Genişletme", "var(--if-caff)"),
+        ("response_reserve", "Yanıt Rezervi", "var(--if-clrn)"),
+    )
+    if not isinstance(budget, dict) or not budget:
+        legend_empty = "".join(
+            f"<span class='if-b4-item'><i class='if-b4-dot' style='background:{color}'></i>"
+            f"{safe_html(label)}: <b>-</b></span>"
+            for _, label, color in lanes
+        )
+        html(
+            "<div class='if-b4-wrap if-panel-soft'>"
+            "<div class='if-b4-head'><span>ADAPTİF BÜTÇE · <b>-</b></span><span>N_CTX: <b>-</b></span></div>"
+            "<div class='if-b4-bar'></div>"
+            f"<div class='if-b4-legend'>{legend_empty}</div>"
+            "</div>"
+        )
+        return
+
+    segments = budget.get("segments") if isinstance(budget.get("segments"), dict) else {}
+    percentages = budget.get("percentages") if isinstance(budget.get("percentages"), dict) else {}
+    mode_raw = budget.get("mode")
+    mode_lbl = BUDGET_MODE_LABELS.get(str(mode_raw), dash(mode_raw)) if mode_raw is not None else "-"
+    intent_raw = budget.get("intent")
+    intent_lbl = intent_label(str(intent_raw)) if intent_raw else "-"
+    n_ctx_raw = budget.get("n_ctx")
+    n_ctx_val = int(n_ctx_raw) if isinstance(n_ctx_raw, (int, float)) and n_ctx_raw > 0 else None
+    n_ctx_txt = f"{n_ctx_val} tok" if n_ctx_val is not None else "-"
+
+    raw_pcts: list[float] = []
+    for key, _, _ in lanes:
+        p = percentages.get(key)
+        if isinstance(p, (int, float)):
+            raw_pcts.append(max(0.0, float(p)))
+        else:
+            s = segments.get(key)
+            if isinstance(s, (int, float)) and n_ctx_val:
+                raw_pcts.append(max(0.0, (float(s) / n_ctx_val) * 100.0))
+            else:
+                raw_pcts.append(0.0)
+
+    pct_sum = sum(raw_pcts)
+    scale = (100.0 / pct_sum) if pct_sum > 100.0 else 1.0
+
+    bar_parts: list[str] = []
+    legend_parts: list[str] = []
+    for (key, label, color), pct in zip(lanes, raw_pcts):
+        width = pct * scale
+        if width > 0:
+            bar_parts.append(f"<i style='width:{width:.2f}%;background:{color}'></i>")
+        seg_val = segments.get(key)
+        pct_val = percentages.get(key)
+        tok_txt = f"{int(seg_val)}" if isinstance(seg_val, (int, float)) else "-"
+        pct_txt = f"%{float(pct_val):.1f}" if isinstance(pct_val, (int, float)) else (f"%{pct:.1f}" if n_ctx_val and isinstance(seg_val, (int, float)) else "-")
+        legend_parts.append(
+            f"<span class='if-b4-item'><i class='if-b4-dot' style='background:{color}'></i>"
+            f"{safe_html(label)}: <b>{safe_html(tok_txt)}</b> ({safe_html(pct_txt)})</span>"
+        )
+
+    html(
+        "<div class='if-b4-wrap if-panel-soft'>"
+        f"<div class='if-b4-head'><span><b>{safe_html(mode_lbl)}</b> · Niyet: <b>{safe_html(intent_lbl)}</b></span>"
+        f"<span>Toplam: <b>{safe_html(n_ctx_txt)}</b></span></div>"
+        f"<div class='if-b4-bar'>{''.join(bar_parts)}</div>"
+        f"<div class='if-b4-legend'>{''.join(legend_parts)}</div>"
+        "</div>"
+    )
+
+
+def fidelity_meter_html(fidelity: dict | None) -> str:
+    if not isinstance(fidelity, dict) or not fidelity:
+        return (
+            "<div class='if-fid-meter if-panel-soft'>"
+            "<div class='if-card-head'><small>CONTEXT FIDELITY GUARD</small>"
+            "<span class='if-fid-ok'>-</span></div>"
+            "<div class='if-fid-bar'><i style='width:0%;background:var(--if-muted)'></i></div>"
+            "<small>Korunan: <b>-</b> · Düşen: <b>-</b></small>"
+            "</div>"
+        )
+
+    score_raw = fidelity.get("score_pct")
+    total_raw = fidelity.get("total_items")
+    preserved_raw = fidelity.get("preserved_count")
+    dropped_raw = fidelity.get("dropped_count")
+
+    has_score = isinstance(score_raw, (int, float))
+    pct = max(0.0, min(100.0, float(score_raw))) if has_score else 0.0
+    score_txt = f"%{pct:.1f}" if has_score else "-"
+    dropped_num = int(dropped_raw) if isinstance(dropped_raw, (int, float)) else 0
+    preserved_txt = str(int(preserved_raw)) if isinstance(preserved_raw, (int, float)) else "-"
+    dropped_txt = str(dropped_num) if isinstance(dropped_raw, (int, float)) else "-"
+    total_txt = str(int(total_raw)) if isinstance(total_raw, (int, float)) else "-"
+
+    if not has_score:
+        badge_cls, fill_color, status_txt = "if-fid-ok", "var(--if-muted)", "-"
+    elif dropped_num == 0 and pct >= 90.0:
+        badge_cls, fill_color, status_txt = "if-fid-ok", "var(--if-ok)", f"{score_txt} · Tam Koruma"
+    elif pct >= 65.0:
+        badge_cls, fill_color, status_txt = "if-fid-warn", "var(--if-warn)", f"{score_txt} · Kısmi Kayıp"
+    else:
+        badge_cls, fill_color, status_txt = "if-fid-drop", "var(--if-danger)", f"{score_txt} · Kritik Kayıp"
+
+    return (
+        "<div class='if-fid-meter if-panel-soft'>"
+        "<div class='if-card-head'><small>CONTEXT FIDELITY GUARD</small>"
+        f"<span class='{badge_cls}'>{safe_html(status_txt)}</span></div>"
+        f"<div class='if-fid-bar'><i style='width:{pct:.1f}%;background:{fill_color}'></i></div>"
+        f"<small>Toplam: <b>{safe_html(total_txt)}</b> · Korunan: <b>{safe_html(preserved_txt)}</b> · "
+        f"Pencere Dışı: <b>{safe_html(dropped_txt)}</b></small>"
+        "</div>"
     )
 
 
