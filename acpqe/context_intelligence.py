@@ -4,16 +4,12 @@ from copy import deepcopy
 from .contracts import ContextSnapshot, PipelineError, digest, json_text, words, strict_json
 from . import templates
 from .contracts import INTENTS
+from .context_fidelity import (FidelityError, assess, detect_constraints, units,
+                               protected_hash, require_protected, verify_snapshot)
 from llm.budget import plan_prompt
 from llm.config import FoundationError
 
 VERSION = "extractive.v2"
-# Heuristic cues, not a complete natural-language constraint classifier.
-CONSTRAINT = re.compile(
-    r"\b(yalnız(?:ca)?|sadece|mutlaka|zorunlu|kesinlikle|hariç|"
-    r"kullanma(?:dan)?|kullanılmasın|yapma|olmasın|istemiyorum|"
-    r"türkçe|ingilizce|eli5|adım adım|en fazla|en az|"
-    r"only|must|never|without|do not|at most|at least)\b", re.I)
 REFERENTIAL = re.compile(r"\b(bu|bunu|bunun|şu|önceki|aynı|devam|it|this|that|previous)\b", re.I)
 UNRESOLVED = re.compile(r"\b(ancak|henüz|eksik|belirsiz|sonraki|todo|pending|however|unresolved)\b", re.I)
 
@@ -39,11 +35,6 @@ def clip_tokens(text, tokenize, cap):
 def safe_json(value):
     # Prevent literal model delimiters in quoted untrusted data.
     return json_text(value).replace("<", "\\u003c")
-
-
-def units(text):
-    # Keep exact source sentences/lines; avoid inventing summaries.
-    return [s.strip() for s in re.split(r"(?<=[.!?;])\s+|\r?\n+", text) if s.strip()]
 
 
 def fits_prompt(model, settings, system, data, purpose):
@@ -89,7 +80,7 @@ def build_context(rows, model, settings, behavior=None):
     query_units = units(query)
     if not query_units:
         raise PipelineError("CONTEXT_QUERY_EMPTY")
-    constraints = list(dict.fromkeys(s for s in query_units if CONSTRAINT.search(s)))
+    constraints = detect_constraints(query)
     # Detectable current user constraints are atomic: no half-negation or silent drop.
     data = {"compression_version":VERSION, "current_query":"",
             "constraints":constraints, "answer":"", "history":[], "behavior_summary":{}}
@@ -194,10 +185,15 @@ def build_context(rows, model, settings, behavior=None):
                or len(data["history"])!=len(rows)-2
                or any(entry["content"]!=rows[i]["content"] for i,entry in history.items())
                or bool(behavior and not data["behavior_summary"]))
+    try:
+        fidelity = assess(rows, data, summary, tokenize)
+    except FidelityError as exc:
+        raise PipelineError(str(exc)) from None
     return ContextSnapshot(ids,current,data["answer"],tuple(data["history"]),summary,
         len(tokenize(summary,False)),truncated,
         digest(json_text({"ids":ids,"summary":summary,
-                          "original_query_hash":digest(query),"original_answer_hash":digest(answer)})))
+                          "original_query_hash":digest(query),"original_answer_hash":digest(answer)})),
+        fidelity=fidelity)
 
 
 def fit_expansion_context(snapshot, fits):
@@ -207,17 +203,28 @@ def fit_expansion_context(snapshot, fits):
         if not isinstance(data,dict) or not isinstance(data.get("current_query"),str):
             raise ValueError("snapshot")
     except (ValueError,TypeError):
+        if snapshot.fidelity is not None:
+            raise PipelineError("CONTEXT_FIDELITY_SNAPSHOT_INVALID") from None
         # Legacy snapshots must retain the visible source query, not invalid JSON.
         data={"current_query":snapshot.current_query,"answer":snapshot.answer,
               "history":list(snapshot.history),"behavior_summary":{}}
-    data.setdefault("constraints",list(dict.fromkeys(
-        s for s in units(snapshot.current_query) if CONSTRAINT.search(s))))
+    try:
+        if snapshot.fidelity is not None:
+            verify_snapshot(data, snapshot.summary, snapshot.fidelity)
+        data.setdefault("constraints",detect_constraints(snapshot.current_query))
+        expected = protected_hash(data)
+    except FidelityError as exc:
+        raise PipelineError(str(exc)) from None
     data.setdefault("history",[])
     data.setdefault("answer","")
     data.setdefault("behavior_summary",{})
     while True:
         excerpt=safe_json(data)
         if fits(excerpt):
+            try:
+                require_protected(data, expected)
+            except FidelityError as exc:
+                raise PipelineError(str(exc)) from None
             return excerpt
         if data["behavior_summary"]:
             data["behavior_summary"]={}
