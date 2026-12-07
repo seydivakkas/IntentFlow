@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from acpqe.context_intelligence import build_context, analysis_fits, fit_expansion_context
 from acpqe.contracts import PipelineError, CandidateQuery
 from acpqe.dynamic_prompt_expansion import expand
+from acpqe.context_policy import ContextPolicy
 
 
 class FixtureTokenizer:
@@ -75,6 +76,16 @@ class CompressionTests(unittest.TestCase):
         legacy=replace(snap,fidelity=None)
         self.assertIn("Sadece Python kullan.",json.loads(
             fit_expansion_context(legacy,lambda _:True))["constraints"])
+
+    def test_policy_controls_real_snapshot(self):
+        r=[{"id":"h","role":"user","content":"Önce ikili arama."}]+rows(
+            "Bunu açıkla. Sadece Python kullan.", "İkili arama örneği. "*100)
+        p=ContextPolicy(mode="adaptive",min_tokens=128,max_tokens=600,history_messages=0)
+        snap=build_context(r,self.model,self.settings,policy=p)
+        self.assertEqual(json.loads(snap.summary)["history"],[])
+        self.assertLessEqual(snap.token_count,600)
+        self.assertEqual(snap.fidelity["allocation"]["policy"],p.as_dict())
+        self.assertEqual(snap.fidelity["constraint_recall"],1)
 
     def test_no_silent_loss_when_expansion_too_small(self):
         s=build_context(rows("Sadece Python kullan.","Yanıt"),self.model,self.settings)

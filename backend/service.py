@@ -8,6 +8,7 @@ from acpqe import dynamic_prompt_expansion as expansion, behavioral_learning as 
 from acpqe.contracts import (PipelineError, ContextSnapshot, CandidateQuery, obj, digest,
                              json_text)
 from acpqe.templates import REGISTRY, ANSWER, EXPAND
+from acpqe.context_policy import ContextPolicy
 from memory.database import Database, uid, now
 from llm.config import FoundationError
 
@@ -55,6 +56,8 @@ class Service:
         for card in cards:
             card["features"] = json.loads(card["features"])
         prompt = c.execute("SELECT payload FROM expanded_prompts WHERE turn_id=?", (tid,)).fetchone()
+        snapshot = c.execute("SELECT payload FROM context_snapshots WHERE turn_id=?", (tid,)).fetchone()
+        fidelity = json.loads(snapshot[0]).get("fidelity") if snapshot else None
         runs = [dict(r) for r in c.execute(
             "SELECT stage,metadata FROM model_runs WHERE turn_id=? ORDER BY rowid", (tid,))]
         for run in runs:
@@ -62,7 +65,7 @@ class Service:
         return {"schema_version": 1, "conversation_id": turn["conversation_id"], "turn_id": tid,
                 "status": turn["status"], "error_code": turn["error_code"], "messages": messages,
                 "suggestions": cards, "expanded_prompt": json.loads(prompt[0]) if prompt else None,
-                "model_runs": runs}
+                "model_runs": runs, "context_fidelity": fidelity}
 
     def get(self, cid):
         with self.db.transaction() as c:
@@ -120,12 +123,19 @@ class Service:
                          (cid, convo["learning_epoch"]))
         return learning.summarize(rows)
 
-    def turn(self, cid, key, query=None, suggestion_id=None):
+    def turn(self, cid, key, query=None, suggestion_id=None, context_policy=None):
         if (query is None) == (suggestion_id is None):
             raise PipelineError("EXACTLY_ONE_TURN_INPUT_REQUIRED")
         if query is not None and (not isinstance(query,str) or not query.strip() or len(query) > self.settings.MAX_INPUT_CHARS):
             raise PipelineError("INVALID_USER_MESSAGE")
-        request_hash = digest(json_text({"query":query,"suggestion_id":suggestion_id}))
+        try:
+            policy = ContextPolicy(**context_policy) if context_policy is not None else ContextPolicy()
+        except (ValueError, TypeError):
+            raise PipelineError("INVALID_CONTEXT_POLICY") from None
+        request_data = {"query":query,"suggestion_id":suggestion_id}
+        if context_policy is not None:
+            request_data["context_policy"] = policy.as_dict()
+        request_hash = digest(json_text(request_data))
         with self.lock, self.db.transaction(write=True) as c:
             convo = self.db.conversation(c, cid)
             prior = c.execute("SELECT id,request_hash FROM turns WHERE conversation_id=? AND request_key=?", (cid,key)).fetchone()
@@ -181,7 +191,7 @@ class Service:
             # Save answer and successful analysis traces even when no valid triple is produced.
             # Candidate rows/ranks/impressions commit together or not at all.
             try:
-                snap = context.build_context(self.db.history(c,cid,20), self.model,self.settings,self._stats(c,cid,convo))
+                snap = context.build_context(self.db.history(c,cid,20), self.model,self.settings,self._stats(c,cid,convo),policy=policy)
                 snap_id = uid()
                 c.execute("INSERT INTO context_snapshots VALUES(?,?,?,?,?,?,?)",
                           (snap_id,tid,assistant_id,snap.schema_version,json_text(obj(snap)),snap.input_hash,snap.token_count))

@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 from datetime import datetime,timezone
 from uuid import uuid4
+from typing import Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -24,12 +25,22 @@ class Create(Strict):
     consent: bool = False
 
 
+class ContextPolicyInput(Strict):
+    mode: Literal['fixed','adaptive'] = 'fixed'
+    min_tokens: int = Field(default=256, ge=128, le=1200)
+    max_tokens: int = Field(default=1200, ge=128, le=1200)
+    priority: Literal['answer','history'] = 'answer'
+    history_messages: int = Field(default=12, ge=0, le=12)
+
+
 class Message(Strict):
+    context_policy: ContextPolicyInput | None = None
     query: str = Field(min_length=1,max_length=32000)
     request_key: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
 class Execute(Strict):
+    context_policy: ContextPolicyInput | None = None
     request_key: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
@@ -121,11 +132,11 @@ def create_app(config_path: Path):
 
     @app.post("/v1/conversations/{cid}/messages")
     def message(cid:str,body:Message):
-        return app.state.service.turn(cid,body.request_key,query=body.query)
+        return app.state.service.turn(cid,body.request_key,query=body.query, context_policy=body.context_policy.model_dump() if body.context_policy else None)
 
     @app.post("/v1/conversations/{cid}/suggestions/{sid}/execute")
     def execute(cid:str,sid:str,body:Execute):
-        return app.state.service.turn(cid,body.request_key,suggestion_id=sid)
+        return app.state.service.turn(cid,body.request_key,suggestion_id=sid, context_policy=body.context_policy.model_dump() if body.context_policy else None)
 
     @app.post("/v1/feedback")
     def feedback(body:Feedback):
