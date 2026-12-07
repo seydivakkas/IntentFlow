@@ -26,6 +26,7 @@ class Create(Strict):
 
 
 class ContextPolicyInput(Strict):
+    strategy: Literal['fast','balanced','fidelity','custom'] | None = None
     mode: Literal['fixed','adaptive'] = 'fixed'
     min_tokens: int = Field(default=256, ge=128, le=1200)
     max_tokens: int = Field(default=1200, ge=128, le=1200)
@@ -132,11 +133,11 @@ def create_app(config_path: Path):
 
     @app.post("/v1/conversations/{cid}/messages")
     def message(cid:str,body:Message):
-        return app.state.service.turn(cid,body.request_key,query=body.query, context_policy=body.context_policy.model_dump() if body.context_policy else None)
+        return app.state.service.turn(cid,body.request_key,query=body.query, context_policy=body.context_policy.model_dump(exclude_none=True) if body.context_policy else None)
 
     @app.post("/v1/conversations/{cid}/suggestions/{sid}/execute")
     def execute(cid:str,sid:str,body:Execute):
-        return app.state.service.turn(cid,body.request_key,suggestion_id=sid, context_policy=body.context_policy.model_dump() if body.context_policy else None)
+        return app.state.service.turn(cid,body.request_key,suggestion_id=sid, context_policy=body.context_policy.model_dump(exclude_none=True) if body.context_policy else None)
 
     @app.post("/v1/feedback")
     def feedback(body:Feedback):

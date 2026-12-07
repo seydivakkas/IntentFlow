@@ -4,7 +4,7 @@ from copy import deepcopy
 from .contracts import ContextSnapshot, PipelineError, digest, json_text, words, strict_json
 from . import templates
 from .contracts import INTENTS
-from .context_policy import ContextPolicy
+from .context_policy import ContextPolicy, STRATEGY_VERSION
 from .context_fidelity import (FidelityError, assess, detect_constraints, units,
                                protected_hash, require_protected, verify_snapshot)
 from llm.budget import plan_prompt
@@ -211,7 +211,8 @@ def build_context(rows, model, settings, behavior=None, policy=None):
     try:
         fidelity = assess(rows, data, summary, tokenize)
         fidelity['allocation'] = {'policy':policy.as_dict(), 'target_tokens':target_cap,
-            'effective_cap':cap, 'runtime_ceiling':ceiling, 'version':'allocation.v1'}
+            'effective_cap':cap, 'runtime_ceiling':ceiling, 'version':'allocation.v1',
+            'strategy_version':STRATEGY_VERSION if policy.strategy is not None else None}
     except FidelityError as exc:
         raise PipelineError(str(exc)) from None
     return ContextSnapshot(ids,current,data["answer"],tuple(data["history"]),summary,
