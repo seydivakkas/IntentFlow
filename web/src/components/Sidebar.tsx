@@ -55,9 +55,9 @@ export const Sidebar: React.FC = () => {
       : (config?.model_error ?? "Model yüklü değil");
 
   return (
-    <aside className="if-sidebar">
+    <aside className="if-sidebar" aria-label="Kenar çubuğu">
       <div className="if-brand">
-        <div className="if-brand-mark">
+        <div className="if-brand-mark" aria-hidden="true">
           <Box size={18} />
         </div>
         <div>
@@ -66,53 +66,66 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      <button type="button" className="if-btn if-between" onClick={() => setCmdOpen(true)}>
+      <button
+        type="button"
+        className="if-btn if-between"
+        aria-label="Hızlı komut penceresini aç (Ctrl+K)"
+        onClick={() => setCmdOpen(true)}
+      >
         <span className="if-row" style={{ gap: 6 }}>
-          <Search size={13} />
+          <Search size={14} aria-hidden="true" />
           <span>Hızlı komut...</span>
         </span>
-        <kbd className="mono" style={{ fontSize: 10.5, opacity: 0.7 }}>
+        <kbd className="mono" style={{ fontSize: "0.75rem" }}>
           Ctrl+K
         </kbd>
       </button>
 
-      <div className="if-nav-section">Workspace</div>
-      {WORKSPACE_ITEMS.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          className={`if-nav-btn ${page === item.id ? "active" : ""}`}
-          onClick={() => setPage(item.id)}
-        >
-          <span className="if-nav-left">
-            {item.icon}
-            <span>{item.label}</span>
-          </span>
-          <span>
-            {item.id === "P05" && convoConsent && <span className="if-nav-badge">Açık</span>}
-            <span className="if-nav-code">{item.id}</span>
-          </span>
-        </button>
-      ))}
+      <nav aria-label="Ana gezinme menüsü" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <div className="if-nav-section">Workspace</div>
+        {WORKSPACE_ITEMS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-current={page === item.id ? "page" : undefined}
+            className={`if-nav-btn ${page === item.id ? "active" : ""}`}
+            onClick={() => setPage(item.id)}
+          >
+            <span className="if-nav-left">
+              <span aria-hidden="true" style={{ display: "inline-flex" }}>
+                {item.icon}
+              </span>
+              <span>{item.label}</span>
+            </span>
+            <span>
+              {item.id === "P05" && convoConsent && <span className="if-nav-badge">Açık</span>}
+              <span className="if-nav-code">{item.id}</span>
+            </span>
+          </button>
+        ))}
 
-      <div className="if-nav-section">System</div>
-      {SYSTEM_ITEMS.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          className={`if-nav-btn ${page === item.id ? "active" : ""}`}
-          onClick={() => setPage(item.id)}
-        >
-          <span className="if-nav-left">
-            {item.icon}
-            <span>{item.label}</span>
-          </span>
-          <span>
-            {item.id === "P07" && modelUnloaded && <span className="if-nav-dot" title="Model yüklü değil" />}
-            <span className="if-nav-code">{item.id}</span>
-          </span>
-        </button>
-      ))}
+        <div className="if-nav-section">System</div>
+        {SYSTEM_ITEMS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-current={page === item.id ? "page" : undefined}
+            className={`if-nav-btn ${page === item.id ? "active" : ""}`}
+            onClick={() => setPage(item.id)}
+          >
+            <span className="if-nav-left">
+              <span aria-hidden="true" style={{ display: "inline-flex" }}>
+                {item.icon}
+              </span>
+              <span>{item.label}</span>
+            </span>
+            <span>
+              {item.id === "P07" && modelUnloaded && <span className="if-nav-dot" title="Model yüklü değil" />}
+              <span className="if-nav-code">{item.id}</span>
+            </span>
+          </button>
+        ))}
+      </nav>
 
       {conversations.length > 0 && (
         <div style={{ marginTop: 8 }}>

@@ -349,17 +349,19 @@ export const ChatPage: React.FC = () => {
       ) : (
         <div className={`if-chat-layout ${inspectorOpen ? "with-inspector" : ""}`}>
           <div className="if-stack">
-            {/* Messages Thread */}
+            {/* Messages Thread — DESIGN.md Section 3: Right User vs Left Assistant, role="log" aria-live="polite" */}
             {messages.length === 0 ? (
               <div className="if-panel" style={{ textAlign: "center", padding: "32px 20px" }}>
-                <h3 style={{ margin: "0 0 6px" }}>{mName} Çalışma Alanı</h3>
+                <h2 style={{ margin: "0 0 6px", fontSize: "1.125rem" }}>{mName} Çalışma Alanı</h2>
                 <p className="if-muted" style={{ margin: 0 }}>
-                  Aşağıya bir soru yazın; yerel model yanıtı ve bağlama özel 3 takip adımı otomatik hazırlanır.
+                  Aşağıya bir soru yazın; yerel model yanıtı ve bağlama özel takip adımları otomatik hazırlanır.
                 </p>
               </div>
             ) : (
-              <div className="if-stack" style={{ gap: 10 }}>
+              <div className="if-chat-log" role="log" aria-live="polite" aria-label="Sohbet geçmişi">
                 {messages.map((msg, idx) => {
+                  const prevRole = idx > 0 ? messages[idx - 1].role : null;
+                  const gapClass = prevRole === null ? "" : prevRole === msg.role ? "gap-same" : "gap-diff";
                   const isPinned = pinnedMsgSet.has(msg.id);
                   const isLastAssistant = msg.role === "assistant" && idx === messages.length - 1;
                   const lat = typeof latestRunMeta.latency_ms === "number" ? latestRunMeta.latency_ms : null;
@@ -369,32 +371,37 @@ export const ChatPage: React.FC = () => {
                       : null;
 
                   return (
-                    <div key={msg.id} className={`if-msg ${msg.role}`}>
+                    <article
+                      key={msg.id}
+                      className={`if-msg ${msg.role} ${gapClass}`}
+                      aria-label={msg.role === "user" ? "Senin mesajın" : `Asistan (${mName}) yanıtı`}
+                    >
                       <div className="if-between">
                         <div className="if-row" style={{ gap: 8 }}>
-                          <strong style={{ fontSize: 11.5, letterSpacing: "0.05em", color: "var(--if-muted)" }}>
-                            {msg.role === "user" ? "SEN" : `INTENTFLOW · ${mName.toUpperCase()}`}
-                          </strong>
+                          <span className="if-msg-sender">
+                            {msg.role === "user" ? "Sen" : `Asistan · ${mName}`}
+                          </span>
                           {isPinned && <span className="if-pin-pill">Sabitli (Çıpa)</span>}
                         </div>
                         <div className="if-row" style={{ gap: 8 }}>
                           {msg.created_at && (
-                            <small className="if-muted mono">{msg.created_at.slice(11, 16)}</small>
+                            <time className="if-msg-time mono">{msg.created_at.slice(11, 16)}</time>
                           )}
                           <button
                             type="button"
-                            className={`if-btn if-btn-xs ${isPinned ? "if-btn-primary" : ""}`}
+                            className={`if-btn if-btn-xs if-btn-msg-pin ${isPinned && msg.role !== "user" ? "if-btn-primary" : ""}`}
+                            aria-pressed={isPinned}
                             disabled={busy}
                             onClick={() => void toggleMsgPin(msg.id, isPinned)}
                           >
-                            <Pin size={11} />
-                            <span>{isPinned ? "Sabitli (Çıpa)" : "Sabitle"}</span>
+                            <Pin size={12} aria-hidden="true" />
+                            <span>{isPinned ? "Sabitli" : "Sabitle"}</span>
                           </button>
                         </div>
                       </div>
                       <div className="if-msg-body">{msg.content}</div>
                       {isLastAssistant && (lat !== null || tps !== null) && (
-                        <div className="if-muted mono" style={{ fontSize: 11.5, marginTop: 8 }}>
+                        <div className="if-muted mono" style={{ fontSize: "0.75rem", marginTop: 8 }}>
                           {[
                             lat !== null ? `${(lat / 1000).toFixed(1)} sn` : null,
                             tps !== null ? `${tps.toFixed(1)} token/sn` : null,
@@ -403,7 +410,7 @@ export const ChatPage: React.FC = () => {
                             .join(" · ")}
                         </div>
                       )}
-                    </div>
+                    </article>
                   );
                 })}
               </div>
@@ -680,40 +687,47 @@ export const ChatPage: React.FC = () => {
               </div>
             )}
 
-            {/* Chat Composer (Sticky Bottom Dock) */}
+            {/* Chat Composer (Sticky Bottom Dock) — visible label + aria-label="Mesajı gönder" */}
             <div className="if-composer-dock">
               <form
-                className="if-panel if-row if-composer"
-                style={{ gap: 10, padding: 10 }}
+                className="if-panel if-composer"
+                style={{ padding: 12 }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendUserQuery(input);
                 }}
               >
-                <textarea
-                  className="if-textarea"
-                  rows={2}
-                  style={{ flex: 1, resize: "vertical" }}
-                  placeholder={`${mName} modeline sorun... (Enter: gönder, Shift+Enter: yeni satır)`}
-                  value={input}
-                  disabled={busy}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendUserQuery(input);
-                    }
-                  }}
-                />
-                <button
-                  type="submit"
-                  className="if-btn if-btn-primary"
-                  style={{ alignSelf: "stretch", paddingInline: 18 }}
-                  disabled={busy || !input.trim()}
-                >
-                  <Send size={15} />
-                  <span>Gönder</span>
-                </button>
+                <label htmlFor="chat-composer-input" className="if-composer-label">
+                  Mesajınız ({mName})
+                </label>
+                <div className="if-row" style={{ gap: 10, alignItems: "stretch" }}>
+                  <textarea
+                    id="chat-composer-input"
+                    className="if-textarea"
+                    rows={2}
+                    style={{ flex: 1, resize: "vertical" }}
+                    placeholder="Sorunuzu yazın... (Enter: gönder, Shift+Enter: yeni satır)"
+                    value={input}
+                    disabled={busy}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendUserQuery(input);
+                      }
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="if-btn if-btn-primary"
+                    aria-label="Mesajı gönder"
+                    style={{ paddingInline: 18 }}
+                    disabled={busy || !input.trim()}
+                  >
+                    <Send size={15} aria-hidden="true" />
+                    <span>Gönder</span>
+                  </button>
+                </div>
               </form>
             </div>
           </div>

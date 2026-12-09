@@ -13,7 +13,7 @@ import {
 } from "@shared/types";
 import { Budget4LaneBar } from "../components/Budget4LaneBar";
 import { RankingBar } from "../components/RankingBar";
-import { useStudio, type SugViewMode } from "../context/StudioContext";
+import { useStudio, type FontScale, type SugViewMode, type ThemePref } from "../context/StudioContext";
 import { api, LocalApiError } from "../lib/api";
 import {
   BUDGET_MODE_LABELS,
@@ -71,6 +71,14 @@ export const SettingsPage: React.FC = () => {
     setSugView,
     enable3D,
     setEnable3D,
+    fontScale,
+    setFontScale,
+    highContrast,
+    setHighContrast,
+    themePref,
+    setThemePref,
+    reducedMotion,
+    setReducedMotion,
     setPage,
     refreshAll,
     showToast,
@@ -759,7 +767,73 @@ export const SettingsPage: React.FC = () => {
 
       {tab === "appearance" && (
         <div className="if-panel if-stack">
-          <h3 style={{ margin: 0 }}>Görünüm ve 3D WebGL (anında uygulanır)</h3>
+          <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Erişilebilirlik ve Görünüm (anında uygulanır)</h2>
+          <div className="if-grid-2">
+            <div>
+              <div style={{ fontSize: "0.875rem", fontWeight: 650, marginBottom: 6 }}>Yazı Boyutu</div>
+              <div className="if-segmented" role="group" aria-label="Yazı Boyutu">
+                {(
+                  [
+                    ["100", "Normal (%100)"],
+                    ["115", "Büyük (%115)"],
+                    ["130", "Çok Büyük (%130)"],
+                  ] as ReadonlyArray<[FontScale, string]>
+                ).map(([scale, lbl]) => (
+                  <button
+                    key={scale}
+                    type="button"
+                    aria-pressed={fontScale === scale}
+                    className={`if-seg-btn ${fontScale === scale ? "active" : ""}`}
+                    onClick={() => {
+                      setFontScale(scale);
+                      showToast(`Yazı boyutu %${scale} olarak güncellendi.`);
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "0.875rem", fontWeight: 650, marginBottom: 6 }}>Tema</div>
+              <div className="if-segmented" role="group" aria-label="Tema seçimi">
+                {(
+                  [
+                    ["light", "Açık"],
+                    ["dark", "Koyu"],
+                    ["auto", "Sistem"],
+                  ] as ReadonlyArray<[ThemePref, string]>
+                ).map(([pref, lbl]) => (
+                  <button
+                    key={pref}
+                    type="button"
+                    aria-pressed={themePref === pref}
+                    className={`if-seg-btn ${themePref === pref ? "active" : ""}`}
+                    onClick={() => setThemePref(pref)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <label className="if-row" style={{ cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={highContrast}
+              onChange={(e) => setHighContrast(e.target.checked)}
+            />
+            <span>Yüksek Kontrast Modu (2px kenarlıklar ve WCAG AAA kontrast)</span>
+          </label>
+          <label className="if-row" style={{ cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={reducedMotion}
+              onChange={(e) => setReducedMotion(e.target.checked)}
+            />
+            <span>Hareketi Azalt (animasyonları ve 3D hareketleri kapatır)</span>
+          </label>
+          <hr style={{ border: 0, borderTop: "1px solid var(--if-border)", width: "100%", margin: "4px 0" }} />
           <label className="if-row" style={{ cursor: "pointer" }}>
             <input type="checkbox" checked={showScores} onChange={(e) => setShowScores(e.target.checked)} />
             <span>Sohbette öneri skorlarını göster</span>
@@ -773,11 +847,16 @@ export const SettingsPage: React.FC = () => {
             <span>Son genişletilmiş prompt panelini göster</span>
           </label>
           <label className="if-row" style={{ cursor: "pointer" }}>
-            <input type="checkbox" checked={enable3D} onChange={(e) => setEnable3D(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={enable3D}
+              disabled={reducedMotion}
+              onChange={(e) => setEnable3D(e.target.checked)}
+            />
             <span>Etkileşimli 3D WebGL görselleştirmelerini etkinleştir (Three.js / R3F)</span>
           </label>
           <div>
-            <div style={{ fontSize: 12.5, marginBottom: 6 }}>Varsayılan öneri görünümü</div>
+            <div style={{ fontSize: "0.875rem", fontWeight: 650, marginBottom: 6 }}>Varsayılan öneri görünümü</div>
             <div className="if-segmented">
               {(
                 [
@@ -789,6 +868,7 @@ export const SettingsPage: React.FC = () => {
                 <button
                   key={mode}
                   type="button"
+                  aria-pressed={sugView === mode}
                   className={`if-seg-btn ${sugView === mode ? "active" : ""}`}
                   onClick={() => {
                     setSugView(mode);

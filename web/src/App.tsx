@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { Box, Monitor, Moon, Search, Sun } from "lucide-react";
+import { AccessibilityPanel } from "./components/AccessibilityPanel";
 import { CommandPalette } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
 import { StudioProvider, useStudio, type PageId, type ThemePref } from "./context/StudioContext";
@@ -36,6 +37,7 @@ const StudioShell: React.FC = () => {
     setThemePref,
     enable3D,
     setEnable3D,
+    reducedMotion,
     toast,
   } = useStudio();
   const meta = PAGE_META[page];
@@ -68,15 +70,18 @@ const StudioShell: React.FC = () => {
 
   return (
     <div className="if-shell">
+      <a href="#main-content" className="if-skip-link">
+        Ana içeriğe atla
+      </a>
       <Sidebar />
 
       <div className="if-main-wrap">
         <header className="if-topbar">
           <div>
-            <div style={{ fontSize: 10.5, fontWeight: 750, letterSpacing: "0.09em", color: "var(--if-accent)" }}>
+            <div style={{ fontSize: "0.75rem", fontWeight: 700, letterSpacing: "0.06em", color: "var(--if-accent)" }}>
               {meta.kicker}
             </div>
-            <h1 style={{ margin: 0, fontSize: 19, fontWeight: 750, letterSpacing: "-0.02em" }}>{meta.title}</h1>
+            <h1 style={{ margin: 0, fontSize: "1.25rem", fontWeight: 750, letterSpacing: "-0.02em" }}>{meta.title}</h1>
           </div>
 
           <div className="if-row" style={{ gap: 8 }}>
@@ -122,27 +127,32 @@ const StudioShell: React.FC = () => {
               </button>
             </div>
 
+            <AccessibilityPanel />
+
             <button
               type="button"
-              className={`if-btn if-btn-sm ${enable3D ? "if-btn-primary" : ""}`}
+              className="if-btn if-btn-sm"
+              aria-pressed={enable3D}
+              disabled={reducedMotion}
               onClick={() => setEnable3D(!enable3D)}
-              title="3D WebGL Sahnesini aç/kapat"
+              title={reducedMotion ? "Hareketi Azalt açıkken 3D kapalıdır" : "3D WebGL Sahnesini aç/kapat"}
             >
-              <Box size={13} />
+              <Box size={14} aria-hidden="true" />
               <span>3D: {enable3D ? "Açık" : "2D"}</span>
             </button>
 
-            <div className="if-segmented" aria-label="Tema seçici">
+            <div className="if-segmented" role="group" aria-label="Tema seçici">
               {(
                 [
-                  ["light", "Gündüz", <Sun size={12} key="l" />],
-                  ["dark", "Gece", <Moon size={12} key="d" />],
-                  ["auto", "Sistem", <Monitor size={12} key="a" />],
+                  ["light", "Açık", <Sun size={13} key="l" aria-hidden="true" />],
+                  ["dark", "Koyu", <Moon size={13} key="d" aria-hidden="true" />],
+                  ["auto", "Sistem", <Monitor size={13} key="a" aria-hidden="true" />],
                 ] as ReadonlyArray<[ThemePref, string, React.ReactNode]>
               ).map(([pref, lbl, icon]) => (
                 <button
                   key={pref}
                   type="button"
+                  aria-pressed={themePref === pref}
                   className={`if-seg-btn ${themePref === pref ? "active" : ""}`}
                   onClick={() => setThemePref(pref)}
                   style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
@@ -155,7 +165,7 @@ const StudioShell: React.FC = () => {
           </div>
         </header>
 
-        <main ref={mainRef} className="if-content">
+        <main id="main-content" tabIndex={-1} ref={mainRef} className="if-content">
           {renderPage()}
           <footer
             className="if-muted"
@@ -164,7 +174,7 @@ const StudioShell: React.FC = () => {
               paddingTop: 14,
               paddingBottom: 28,
               borderTop: "1px solid var(--if-border)",
-              fontSize: 11.5,
+              fontSize: "0.75rem",
               display: "flex",
               justifyContent: "space-between",
               flexWrap: "wrap",
@@ -180,8 +190,10 @@ const StudioShell: React.FC = () => {
       <CommandPalette />
 
       {toast && (
-        <div className="if-toast" role="status">
-          <span style={{ color: "var(--if-accent)" }}>●</span>
+        <div className="if-toast" role="status" aria-live="polite">
+          <span style={{ color: "var(--if-accent)" }} aria-hidden="true">
+            ●
+          </span>
           <span>{toast}</span>
         </div>
       )}

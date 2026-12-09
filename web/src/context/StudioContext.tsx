@@ -12,6 +12,7 @@ import { api, LocalApiError } from "../lib/api";
 
 export type PageId = "P01" | "P02" | "P03" | "P04" | "P05" | "P06" | "P07" | "P08";
 export type ThemePref = "dark" | "light" | "auto";
+export type FontScale = "100" | "115" | "130";
 export type SugViewMode = "wide" | "compact" | "hidden";
 export type InspectorTab = "context" | "scores" | "prompt";
 
@@ -34,10 +35,18 @@ interface StudioContextValue {
   refreshAll: (targetCid?: string | null) => Promise<void>;
   refreshConversation: (targetCid?: string | null) => Promise<void>;
 
-  // UI state
+  // UI & Accessibility state (DESIGN.md Section 6)
   themePref: ThemePref;
   setThemePref: (t: ThemePref) => void;
   resolvedTheme: "dark" | "light";
+  fontScale: FontScale;
+  setFontScale: (s: FontScale) => void;
+  highContrast: boolean;
+  setHighContrast: (v: boolean) => void;
+  reducedMotion: boolean;
+  setReducedMotion: (v: boolean) => void;
+  a11yOpen: boolean;
+  setA11yOpen: (v: boolean) => void;
   enable3D: boolean;
   setEnable3D: (v: boolean) => void;
   inspectorOpen: boolean;
@@ -96,6 +105,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [systemDark, setSystemDark] = useState<boolean>(
     () => typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
+  const [fontScale, setFontScaleState] = useState<FontScale>(() => readStorage<FontScale>("if_font_scale", "100"));
+  const [highContrast, setHighContrastState] = useState<boolean>(() => readStorage<boolean>("if_high_contrast", false));
+  const [reducedMotion, setReducedMotionState] = useState<boolean>(() => {
+    const stored = readStorage<boolean | null>("if_reduced_motion", null);
+    if (stored !== null) return stored;
+    return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+  const [a11yOpen, setA11yOpen] = useState<boolean>(false);
   const [enable3D, setEnable3DState] = useState<boolean>(() => readStorage<boolean>("if_enable_3d", true));
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("context");
@@ -129,6 +146,33 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const setFontScale = useCallback((s: FontScale) => {
+    setFontScaleState(s);
+    try {
+      localStorage.setItem("if_font_scale", JSON.stringify(s));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setHighContrast = useCallback((v: boolean) => {
+    setHighContrastState(v);
+    try {
+      localStorage.setItem("if_high_contrast", JSON.stringify(v));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setReducedMotion = useCallback((v: boolean) => {
+    setReducedMotionState(v);
+    try {
+      localStorage.setItem("if_reduced_motion", JSON.stringify(v));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const setEnable3D = useCallback((v: boolean) => {
     setEnable3DState(v);
     try {
@@ -152,12 +196,38 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [resolvedTheme]);
 
   useEffect(() => {
+    document.documentElement.setAttribute("data-font-scale", fontScale);
+  }, [fontScale]);
+
+  useEffect(() => {
+    if (highContrast) {
+      document.documentElement.setAttribute("data-contrast", "high");
+    } else {
+      document.documentElement.removeAttribute("data-contrast");
+    }
+  }, [highContrast]);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      document.documentElement.setAttribute("data-reduced-motion", "true");
+    } else {
+      document.documentElement.removeAttribute("data-reduced-motion");
+    }
+  }, [reducedMotion]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setA11yOpen(false);
         setCmdOpen((prev) => !prev);
+      } else if (e.altKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setCmdOpen(false);
+        setA11yOpen((prev) => !prev);
       } else if (e.key === "Escape") {
         setCmdOpen(false);
+        setA11yOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -266,7 +336,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         themePref,
         setThemePref,
         resolvedTheme,
-        enable3D,
+        fontScale,
+        setFontScale,
+        highContrast,
+        setHighContrast,
+        reducedMotion,
+        setReducedMotion,
+        a11yOpen,
+        setA11yOpen,
+        enable3D: enable3D && !reducedMotion,
         setEnable3D,
         inspectorOpen,
         setInspectorOpen,
