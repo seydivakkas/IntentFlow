@@ -71,8 +71,6 @@ export const SettingsPage: React.FC = () => {
     setShowPromptBanner,
     sugView,
     setSugView,
-    enable3D,
-    setEnable3D,
     fontScale,
     setFontScale,
     highContrast,
@@ -853,15 +851,6 @@ export const SettingsPage: React.FC = () => {
               onChange={(e) => setShowPromptBanner(e.target.checked)}
             />
             <span>Son genişletilmiş prompt panelini göster</span>
-          </label>
-          <label className="if-row" style={{ cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={enable3D}
-              disabled={reducedMotion}
-              onChange={(e) => setEnable3D(e.target.checked)}
-            />
-            <span>Etkileşimli 3D WebGL görselleştirmelerini etkinleştir (Three.js / R3F)</span>
           </label>
           <div>
             <div style={{ fontSize: "0.875rem", fontWeight: 650, marginBottom: 6 }}>Varsayılan öneri görünümü</div>

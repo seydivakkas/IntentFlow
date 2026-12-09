@@ -1009,36 +1009,106 @@ pre,
   margin: 0;
 }
 
-/* 3D Scene Container (flat surface, zero glassmorphism) */
-.if-3d-stage {
+/* Modern Chat Composer (+ Menu, Attachments, Voice & Image Gen Mode) */
+.if-composer-plus-wrap {
   position: relative;
-  border-radius: 12px;
-  border: 1px solid var(--if-border);
-  background: var(--bg-surface);
-  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
 }
 
-.if-3d-hud {
+.if-composer-menu {
   position: absolute;
-  top: 10px;
-  left: 12px;
-  right: 12px;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: 230px;
+  z-index: 40;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: var(--if-shadow);
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  pointer-events: none;
-  z-index: 4;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.if-3d-hud-pill {
-  pointer-events: auto;
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-radius: 99px;
-  padding: 4px 10px;
-  font-size: 0.75rem;
-  font-weight: 650;
+[data-contrast="high"] .if-composer-menu {
+  border-width: 2px;
+}
+
+.if-composer-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
   color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+
+.if-composer-menu-item:hover {
+  background: var(--if-panel-hover);
+}
+
+.if-attach-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.if-attach-thumb {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--if-panel-soft);
+  font-size: 0.75rem;
+}
+
+.if-attach-thumb img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.if-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: var(--if-accent-bg);
+  border: 1px solid var(--if-accent-border);
+  color: var(--if-accent);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.if-btn-mic.listening {
+  background: var(--if-danger-bg);
+  border-color: var(--if-danger-border);
+  color: var(--if-danger);
+}
+
+.if-gen-img {
+  max-width: 100%;
+  max-height: 340px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  margin-top: 8px;
+  display: block;
 }
 
 /* Modal / Command Palette & Accessibility Panel (solid backdrop, zero glassmorphism) */

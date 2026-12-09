@@ -47,8 +47,6 @@ interface StudioContextValue {
   setReducedMotion: (v: boolean) => void;
   a11yOpen: boolean;
   setA11yOpen: (v: boolean) => void;
-  enable3D: boolean;
-  setEnable3D: (v: boolean) => void;
   inspectorOpen: boolean;
   setInspectorOpen: (v: boolean) => void;
   inspectorTab: InspectorTab;
@@ -113,7 +111,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   });
   const [a11yOpen, setA11yOpen] = useState<boolean>(false);
-  const [enable3D, setEnable3DState] = useState<boolean>(() => readStorage<boolean>("if_enable_3d", true));
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("context");
   const [sugView, setSugView] = useState<SugViewMode>("wide");
@@ -168,15 +165,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setReducedMotionState(v);
     try {
       localStorage.setItem("if_reduced_motion", JSON.stringify(v));
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const setEnable3D = useCallback((v: boolean) => {
-    setEnable3DState(v);
-    try {
-      localStorage.setItem("if_enable_3d", JSON.stringify(v));
     } catch {
       // ignore
     }
@@ -344,8 +332,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setReducedMotion,
         a11yOpen,
         setA11yOpen,
-        enable3D: enable3D && !reducedMotion,
-        setEnable3D,
         inspectorOpen,
         setInspectorOpen,
         inspectorTab,

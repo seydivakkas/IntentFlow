@@ -70,8 +70,14 @@ export const api = {
   createConversation: (consent: boolean) =>
     request<{ id: string; consent: boolean; schema_version: number }>("POST", "/v1/conversations", { consent }),
   getConversation: (cid: string) => request<ConversationDetail>("GET", `/v1/conversations/${cid}`),
-  sendMessage: (cid: string, query: string, request_key: string) =>
-    request<TurnResponse>("POST", `/v1/conversations/${cid}/messages`, { query, request_key }),
+  sendMessage: (cid: string, query: string, request_key: string, images?: string[]) =>
+    request<TurnResponse>(
+      "POST",
+      `/v1/conversations/${cid}/messages`,
+      images && images.length > 0 ? { query, request_key, images } : { query, request_key },
+    ),
+  generateImage: (prompt: string) =>
+    request<{ image_base64: string; model: string }>("POST", "/v1/images/generate", { prompt }),
   executeSuggestion: (cid: string, sid: string, request_key: string) =>
     request<TurnResponse>("POST", `/v1/conversations/${cid}/suggestions/${sid}/execute`, { request_key }),
   previewSuggestion: (cid: string, sid: string) =>

@@ -165,7 +165,7 @@ export const Sidebar: React.FC = () => {
           Model yöneticisine git
         </button>
         <small className="if-muted" style={{ textAlign: "center", fontSize: 11 }}>
-          React · Three.js · Node.js · SQLite
+          React · Node.js · SQLite
         </small>
       </div>
     </aside>

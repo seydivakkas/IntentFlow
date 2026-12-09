@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Box, Monitor, Moon, Search, Sun } from "lucide-react";
+import { Monitor, Moon, Search, Sun } from "lucide-react";
 import { AccessibilityPanel } from "./components/AccessibilityPanel";
 import { CommandPalette } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
@@ -35,9 +35,6 @@ const StudioShell: React.FC = () => {
     setCmdOpen,
     themePref,
     setThemePref,
-    enable3D,
-    setEnable3D,
-    reducedMotion,
     toast,
   } = useStudio();
   const meta = PAGE_META[page];
@@ -129,18 +126,6 @@ const StudioShell: React.FC = () => {
 
             <AccessibilityPanel />
 
-            <button
-              type="button"
-              className="if-btn if-btn-sm"
-              aria-pressed={enable3D}
-              disabled={reducedMotion}
-              onClick={() => setEnable3D(!enable3D)}
-              title={reducedMotion ? "Hareketi Azalt açıkken 3D kapalıdır" : "3D WebGL Sahnesini aç/kapat"}
-            >
-              <Box size={14} aria-hidden="true" />
-              <span>3D: {enable3D ? "Açık" : "2D"}</span>
-            </button>
-
             <div className="if-segmented" role="group" aria-label="Tema seçici">
               {(
                 [
@@ -182,7 +167,7 @@ const StudioShell: React.FC = () => {
             }}
           >
             <span>IntentFlow (ACPQE-2B) · Tamamen yerel &amp; çevrimdışı · Loopback 127.0.0.1</span>
-            <span>React 19 · Three.js / R3F · Node.js Fastify · SQLite WAL</span>
+            <span>React 19 · Node.js Fastify · SQLite WAL</span>
           </footer>
         </main>
       </div>

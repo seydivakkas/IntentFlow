@@ -28,8 +28,6 @@ export const CommandPalette: React.FC = () => {
     setInspectorOpen,
     setSugView,
     setThemePref,
-    enable3D,
-    setEnable3D,
     setPreviewPrompt,
     setPinnedSuggestionIds,
     setDraftEditOpen,
@@ -118,7 +116,7 @@ export const CommandPalette: React.FC = () => {
             <input
               id="cmd-palette-search"
               className="if-input"
-              placeholder="Sayfa adı, tema, strateji, 3D, yeni konuşma..."
+              placeholder="Sayfa adı, tema, strateji, yeni konuşma..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -171,20 +169,6 @@ export const CommandPalette: React.FC = () => {
               }}
             >
               {inspectorOpen ? "Canlı Boru Hattı'nı kapat" : "Canlı Boru Hattı'nı aç"}
-            </button>
-          )}
-
-          {(!q || ["3d", "webgl", "sahne", "görsel"].some((k) => q.includes(k))) && (
-            <button
-              type="button"
-              className="if-btn if-btn-block"
-              onClick={() => {
-                setEnable3D(!enable3D);
-                showToast(!enable3D ? "3D WebGL sahneleri açıldı." : "3D WebGL sahneleri 2D moda alındı.");
-                close();
-              }}
-            >
-              {enable3D ? "3D WebGL sahnelerini kapat (2D mod)" : "3D WebGL sahnelerini aç"}
             </button>
           )}
 

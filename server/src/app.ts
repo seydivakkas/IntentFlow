@@ -12,6 +12,7 @@ import { FoundationError, PipelineError } from "./acpqe/contracts.js";
 import { buildDefaultRuntimeConfig, loadBaseSettings } from "./config.js";
 import { Database } from "./db.js";
 import { LocalGgufModel } from "./llm/gguf.js";
+import { generateOllamaImage } from "./llm/ollama.js";
 import type { ModelAdapter } from "./llm/types.js";
 import { installOfflineGuard } from "./offline.js";
 import { Service } from "./service.js";
@@ -28,6 +29,13 @@ const MessageSchema = z
   .object({
     query: z.string().min(1).max(32000),
     request_key: z.string().regex(HEX32),
+    images: z.array(z.string().max(8_000_000)).max(3).optional(),
+  })
+  .strict();
+
+const ImageGenSchema = z
+  .object({
+    prompt: z.string().min(1).max(4000),
   })
   .strict();
 
@@ -333,7 +341,12 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
 
   app.post<{ Params: { cid: string } }>("/v1/conversations/:cid/messages", async (req) => {
     const body = parseBody(MessageSchema, req.body);
-    return service.turn(req.params.cid, body.request_key, { query: body.query });
+    return service.turn(req.params.cid, body.request_key, { query: body.query, images: body.images });
+  });
+
+  app.post("/v1/images/generate", async (req) => {
+    const body = parseBody(ImageGenSchema, req.body);
+    return generateOllamaImage(body.prompt);
   });
 
   app.post<{ Params: { cid: string; sid: string } }>(

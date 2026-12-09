@@ -3,6 +3,7 @@ import type { LoadMetrics, RuntimeConfigData } from "../../../shared/types.js";
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+  images?: string[];
 }
 
 export interface GenerationResult {

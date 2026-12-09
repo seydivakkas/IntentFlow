@@ -1,15 +1,11 @@
 import React from "react";
-import { PipelineCore3D } from "../components/three/PipelineCore3D";
 import { useStudio } from "../context/StudioContext";
-import { backendMode, dash, findPrediction, findSnapshot, formatBytes, mib, modelDisplayName } from "../lib/format";
+import { backendMode, dash, formatBytes, mib, modelDisplayName } from "../lib/format";
 
 export const SystemPage: React.FC = () => {
-  const { apiOk, health, config, analysis, conversationData, exportData, resolvedTheme, enable3D, busy } = useStudio();
+  const { apiOk, health, config, analysis, conversationData } = useStudio();
   const runtime = health?.runtime;
   const loadMetrics = runtime?.load_metrics;
-  const snap = findSnapshot(exportData, conversationData?.latest?.turn_id);
-  const pred = findPrediction(exportData, snap?.id);
-  const activeIntent = pred?.data?.next_intent ?? pred?.data?.current ?? null;
 
   const ngl = config?.N_GPU_LAYERS;
   const gpuLabel = ngl === undefined || ngl === null ? "-" : ngl === -1 ? "Tümü (-1)" : String(ngl);
@@ -44,20 +40,6 @@ export const SystemPage: React.FC = () => {
 
   return (
     <div className="if-stack">
-      <PipelineCore3D
-        enabled={enable3D}
-        height={280}
-        busy={busy}
-        modelName={mName}
-        modelLoaded={Boolean(config?.model_loaded)}
-        fidelity={analysis?.fidelity ?? null}
-        budget={analysis?.budget ?? null}
-        suggestions={conversationData?.latest?.suggestions ?? []}
-        activeIntent={activeIntent}
-        turnCount={runtime?.turn_count}
-        theme={resolvedTheme}
-      />
-
       <div className="if-tiles">
         <div className="if-tile">
           <div className="if-tile-label">Backend</div>
@@ -91,7 +73,7 @@ export const SystemPage: React.FC = () => {
           <strong>{sqlStatus}</strong>
         </div>
         <div className="if-line-row">
-          <span className="if-muted">React + Three.js Studio</span>
+          <span className="if-muted">React Studio</span>
           <strong>Çalışıyor</strong>
         </div>
         <div className="if-line-row">

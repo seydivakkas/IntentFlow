@@ -7,7 +7,6 @@ import {
 } from "@shared/types";
 import { Budget4LaneBar } from "../components/Budget4LaneBar";
 import { FidelityMeter } from "../components/FidelityMeter";
-import { ContextTopology3D } from "../components/three/ContextTopology3D";
 import { useStudio } from "../context/StudioContext";
 import { api, LocalApiError } from "../lib/api";
 import {
@@ -29,8 +28,6 @@ export const ContextPage: React.FC = () => {
     conversationData,
     analysis,
     exportData,
-    resolvedTheme,
-    enable3D,
     setPage,
     refreshAll,
     refreshConversation,
@@ -44,7 +41,6 @@ export const ContextPage: React.FC = () => {
   const [lockFormulas, setLockFormulas] = useState(true);
   const [lockCode, setLockCode] = useState(true);
   const [lockPinned, setLockPinned] = useState(true);
-  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -81,9 +77,6 @@ export const ContextPage: React.FC = () => {
 
   const fidelity = analysis?.fidelity ?? null;
   const compStatus = analysis ? formatCompressionStatus(analysis) : null;
-  const selectedRow = selectedMessageId
-    ? (analysis?.audit_rows.find((row) => row.message_id === selectedMessageId) ?? null)
-    : null;
   const fidItems = fidelity?.items ?? [];
   const injectedTerms = analysis?.injected_terms ?? [];
   const droppedItems = fidItems.filter((i) => !i.in_context && !i.injected);
@@ -191,42 +184,6 @@ export const ContextPage: React.FC = () => {
           <div className="if-tile-sub">{compStatus ? compStatus.label : "-"}</div>
         </div>
       </div>
-
-      {/* Interactive 3D Context Topology Graph */}
-      <ContextTopology3D
-        enabled={enable3D}
-        strategy={analysis?.strategy ?? strategy}
-        auditRows={analysis?.audit_rows ?? []}
-        selectedId={selectedRow?.message_id ?? null}
-        theme={resolvedTheme}
-        onSelectMessage={(row) => setSelectedMessageId(row.message_id)}
-      />
-
-      {selectedRow && (
-        <div className="if-panel-soft if-between">
-          <div style={{ minWidth: 0 }}>
-            <strong>
-              Seçili 3D Düğüm · T{selectedRow.turn_index} ({selectedRow.role === "user" ? "SEN" : "ASİSTAN"})
-            </strong>
-            <div className="if-muted" style={{ fontSize: 12.5 }}>
-              {selectedRow.preview} · <span className="mono">{selectedRow.tokens} tok</span> · w=
-              {selectedRow.weight.toFixed(2)} ({selectedRow.reason})
-            </div>
-          </div>
-          <div className="if-row">
-            <button
-              type="button"
-              className={`if-btn if-btn-sm ${selectedRow.pinned ? "" : "if-btn-primary"}`}
-              onClick={() => void togglePin(selectedRow.message_id, !selectedRow.pinned)}
-            >
-              {selectedRow.pinned ? "Sabiti kaldır" : "Çıpa olarak sabitle"}
-            </button>
-            <button type="button" className="if-btn if-btn-sm" onClick={() => setSelectedMessageId(null)}>
-              Kapat
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* 1) Context Strategy Manager & 2) Adaptive Context Compression */}
       <div className="if-grid-2">
@@ -476,12 +433,7 @@ export const ContextPage: React.FC = () => {
               </thead>
               <tbody>
                 {analysis.audit_rows.map((row) => (
-                  <tr
-                    key={row.message_id}
-                    style={{
-                      background: selectedRow?.message_id === row.message_id ? "var(--if-accent-bg)" : undefined,
-                    }}
-                  >
+                  <tr key={row.message_id}>
                     <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       <strong>T{row.turn_index}</strong> · {row.role === "user" ? "SEN" : "ASİSTAN"}{" "}
                       {row.pinned && <span className="if-pin-pill">Sabitli</span>}

@@ -198,9 +198,19 @@ export class OllamaModel implements ModelAdapter {
       options.num_gpu = ngl;
     }
 
+    const formattedMessages = messages.map((m) => {
+      if (m.images && m.images.length > 0) {
+        const cleanImages = m.images
+          .map((img) => img.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "").trim())
+          .filter(Boolean);
+        return cleanImages.length > 0 ? { role: m.role, content: m.content, images: cleanImages } : { role: m.role, content: m.content };
+      }
+      return { role: m.role, content: m.content };
+    });
+
     const body = {
       model: this.modelName,
-      messages,
+      messages: formattedMessages,
       stream: false,
       think: false,
       options,
@@ -266,4 +276,35 @@ export class OllamaModel implements ModelAdapter {
   public close(): void {
     this.loaded = false;
   }
+}
+
+const IMAGE_MODEL_RE = /(flux|z-image|sdxl|stable-diffusion|imagen|diffusion)/i;
+
+export async function generateOllamaImage(
+  prompt: string,
+): Promise<{ image_base64: string; model: string }> {
+  const { available, models } = await listOllamaModels(3000);
+  if (!available) {
+    throw new FoundationError("OLLAMA_UNAVAILABLE");
+  }
+  const imgModel = models.find((m) => IMAGE_MODEL_RE.test(m.name));
+  if (!imgModel) {
+    throw new FoundationError("IMAGE_GEN_MODEL_NOT_INSTALLED");
+  }
+  const data = await ollamaRequest(
+    "POST",
+    "/api/generate",
+    { model: imgModel.name, prompt: prompt.trim(), stream: false },
+    300_000,
+  );
+  const rawImg =
+    typeof data.image === "string" && data.image.trim()
+      ? data.image.trim()
+      : Array.isArray(data.images) && typeof data.images[0] === "string"
+        ? data.images[0].trim()
+        : "";
+  if (!rawImg) {
+    throw new FoundationError("IMAGE_GEN_EMPTY_OUTPUT");
+  }
+  return { image_base64: rawImg, model: imgModel.name };
 }

@@ -450,7 +450,7 @@ export class Service {
     });
   }
 
-  private buildAnswerMessages(c: DatabaseSync, cid: string, query: string): ChatMessage[] {
+  private buildAnswerMessages(c: DatabaseSync, cid: string, query: string, images?: string[]): ChatMessage[] {
     const rows = this.db.history(c, cid, 40);
     const history = rows.map((r) => ({ id: r.id, role: r.role, content: r.content }));
     if (history.length > 0 && history[history.length - 1].role === "user") {
@@ -480,7 +480,7 @@ export class Service {
     return [
       { role: "system", content: ANSWER[1] },
       ...history.map((r) => ({ role: r.role, content: r.content })),
-      { role: "user", content: query },
+      images && images.length > 0 ? { role: "user", content: query, images } : { role: "user", content: query },
     ];
   }
 
@@ -548,7 +548,7 @@ export class Service {
   public async turn(
     cid: string,
     requestKey: string,
-    opts: { query?: string; suggestionId?: string },
+    opts: { query?: string; suggestionId?: string; images?: string[] },
   ): Promise<TurnResponse> {
     const hasQuery = opts.query !== undefined;
     const hasSugg = opts.suggestionId !== undefined;
@@ -617,7 +617,7 @@ export class Service {
           ];
         } else {
           queryText = (opts.query ?? "").trim();
-          promptMessages = this.buildAnswerMessages(c, cid, queryText);
+          promptMessages = this.buildAnswerMessages(c, cid, queryText, opts.images);
         }
 
         return {
