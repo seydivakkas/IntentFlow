@@ -39,7 +39,89 @@ const EXTRA_FALLBACKS: ReadonlyArray<[IntentKey, string]> = [
   ["tradeoff", "{topic} yaklaşımının artı ve eksilerini incele"],
   ["edge_cases", "{topic} için sınır durumlarını göster"],
   ["real_world", "{topic} için gerçek kullanım örneği ver"],
+  ["checklist", "{topic} için uygulama kontrol listesi çıkar"],
+  ["deep_dive", "{topic} konusunu derinlemesine analiz et"],
 ];
+
+const FALLBACK_SUFFIX_RE =
+  /\s+(?:konusunu daha açık anlat|için bağlama uygun bir örnek çöz(?:üm)?|konusunu kısa özetle|ile alternatif yaklaşımları karşılaştır|konusunun ayrıntılarını genişlet|hakkındaki temel varsayımları doğrula|için sonraki adımları sırala|yaklaşımının artı ve eksilerini incele|için sınır durumlarını göster|için gerçek kullanım örneği ver|için uygulama kontrol listesi çıkar|konusunu derinlemesine analiz et)\s*$/i;
+
+function extractCleanTopic(currentQuery: string): string {
+  let cleaned = currentQuery.trim();
+  for (let i = 0; i < 3; i += 1) {
+    const next = cleaned.replace(FALLBACK_SUFFIX_RE, "").trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  const topicWords = (cleaned.match(/\p{L}+/gu) ?? []).slice(0, 7);
+  return topicWords.join(" ");
+}
+
+function collectValidCandidates(
+  items: unknown,
+  snapshot: ContextSnapshot,
+  model: ModelAdapter,
+  settings: RuntimeConfigData,
+  source: string,
+  maxCount: number,
+  excludeIntents: ReadonlySet<string>,
+  excludeLabels: readonly string[],
+): CandidateQuery[] {
+  if (!Array.isArray(items)) return [];
+  const bannedLabels = new Set(excludeLabels.map((x) => String(x).trim().toLowerCase()).filter(Boolean));
+  bannedLabels.add(snapshot.current_query.trim().toLowerCase());
+  bannedLabels.add(snapshot.answer.trim().toLowerCase());
+
+  const labels: string[] = [];
+  const intents = new Set<string>();
+  const result: CandidateQuery[] = [];
+  const maxTokens = Math.min(64, settings.MAX_SUGGESTION_TOKENS);
+
+  for (const item of items) {
+    if (result.length >= maxCount) break;
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const rawLabel = rec.label;
+    const intent = rec.intent;
+    if (
+      typeof rawLabel !== "string" ||
+      typeof intent !== "string" ||
+      !INTENT_SET.has(intent) ||
+      intents.has(intent) ||
+      excludeIntents.has(intent)
+    ) {
+      continue;
+    }
+    const label = rawLabel.trim();
+    if (label.length < 5 || label.length > 180 || label.includes("\n") || FORBIDDEN_RE.test(label)) {
+      continue;
+    }
+    let hasControl = false;
+    for (let i = 0; i < label.length; i += 1) {
+      if (label.charCodeAt(i) < 32) {
+        hasControl = true;
+        break;
+      }
+    }
+    if (hasControl) continue;
+    if (model.tokenize(label, false).length > maxTokens) continue;
+    const low = label.toLowerCase();
+    if (bannedLabels.has(low)) continue;
+    if (labels.some((prev) => overlap(label, prev) >= 0.65 || low === prev.toLowerCase())) continue;
+    if (words(label).size === 0) continue;
+
+    labels.push(label);
+    intents.add(intent);
+    result.push({
+      id: crypto.randomUUID().replace(/-/g, ""),
+      label,
+      intent: intent as IntentKey,
+      source,
+      schema_version: SCHEMA_VERSION,
+    });
+  }
+  return result;
+}
 
 const INTENT_SET = new Set<string>(INTENTS);
 
@@ -149,12 +231,14 @@ export async function generateCandidates(
 
   const data = canonicalJson({ context: snapshot.summary, likely_next_intent: intent.next_intent });
 
+  let bestPartial: CandidateQuery[] = [];
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       let system = fillLabels(SUGGESTIONS[1], allowedIntents);
       if (count !== 3) {
         system = system.replace("TAM ÜÇ", `TAM ${count}`);
-        system += `\nÖNEMLİ: JSON dizisinde eksiksiz TAM ${count} nesne bulunmalıdır.`;
+        system += `\nÖNEMLİ: JSON dizisinde eksiksiz TAM ${count} nesne bulunmalıdır; her birinin niyeti farklı olmalı ve önceki soruyu tekrarlamamalıdır.`;
       }
       const hint = STYLE_HINTS[style] ?? "";
       if (hint) system += "\n" + hint;
@@ -166,7 +250,7 @@ export async function generateCandidates(
           "\n" +
           (count === 3
             ? RETRY[1]
-            : `Önceki biçim geçersizdi. Sadece tam ${count} nesneden oluşan geçerli JSON dizisi üret.`);
+            : `Önceki biçim geçersizdi. Sadece tam ${count} nesneden oluşan, önceki soruyu tekrarlamayan geçerli JSON dizisi üret.`);
       }
       const raw = await run(
         "candidates",
@@ -179,24 +263,43 @@ export async function generateCandidates(
       if (raw.metrics.finish_reason !== "stop") {
         throw new PipelineError("CANDIDATE_TRUNCATED");
       }
-      return validateCandidates(
-        strictJson(raw.text),
-        snapshot,
-        model,
-        settings,
-        "local_qwen",
-        count,
-        bannedIntents,
-        bannedLabels,
-      );
+      const parsed = strictJson(raw.text);
+      try {
+        return validateCandidates(
+          parsed,
+          snapshot,
+          model,
+          settings,
+          "local_qwen",
+          count,
+          bannedIntents,
+          bannedLabels,
+        );
+      } catch {
+        const salvaged = collectValidCandidates(
+          parsed,
+          snapshot,
+          model,
+          settings,
+          "local_qwen",
+          count,
+          bannedIntents,
+          bannedLabels,
+        );
+        if (salvaged.length === count) {
+          return salvaged;
+        }
+        if (salvaged.length > bestPartial.length) {
+          bestPartial = salvaged;
+        }
+      }
     } catch {
       continue;
     }
   }
 
-  // Contextual Turkish fallback
-  const topicWords = (snapshot.current_query.match(/\p{L}+/gu) ?? []).slice(0, 7);
-  const topic = topicWords.join(" ");
+  // Contextual Turkish fallback (cleanly strips nested fallback suffixes and excludes current query/answer)
+  const topic = extractCleanTopic(snapshot.current_query);
   if (topic.length < 4 || FORBIDDEN_RE.test(topic)) {
     throw new PipelineError("NO_VALID_SUGGESTION_SET");
   }
@@ -204,35 +307,50 @@ export async function generateCandidates(
     throw new PipelineError("NO_VALID_SUGGESTION_SET");
   }
 
-  let items: Array<{ label: string; intent: IntentKey }>;
-  if (count === 3 && bannedIntents.size === 0 && bannedLabels.length === 0) {
-    items = (Object.entries(FALLBACK[1]) as Array<[IntentKey, string]>).map(([key, body]) => ({
-      label: body.replace("{topic}", topic),
+  const usedIntents = new Set<string>([...bannedIntents, ...bestPartial.map((c) => c.intent)]);
+  const usedLabels: string[] = bestPartial.map((c) => c.label);
+  const bannedLow = new Set<string>([
+    ...bannedLabels.map((x) => x.trim().toLowerCase()),
+    ...usedLabels.map((x) => x.trim().toLowerCase()),
+    snapshot.current_query.trim().toLowerCase(),
+    snapshot.answer.trim().toLowerCase(),
+  ]);
+  const maxTokens = Math.min(64, settings.MAX_SUGGESTION_TOKENS);
+
+  const fallbackPool: ReadonlyArray<[IntentKey, string]> =
+    count === 3 && bestPartial.length === 0 && bannedIntents.size === 0 && bannedLabels.length === 0
+      ? [
+          ...(Object.entries(FALLBACK[1]) as Array<[IntentKey, string]>),
+          ...EXTRA_FALLBACKS.filter(([k]) => !(k in FALLBACK[1])),
+        ]
+      : EXTRA_FALLBACKS;
+
+  const fallbackItems: CandidateQuery[] = [];
+  for (const [key, body] of fallbackPool) {
+    if (bestPartial.length + fallbackItems.length >= count) break;
+    if (usedIntents.has(key)) continue;
+    const candLabel = body.replace("{topic}", topic).trim();
+    const low = candLabel.toLowerCase();
+    if (bannedLow.has(low)) continue;
+    if (candLabel.length < 5 || candLabel.length > 180 || FORBIDDEN_RE.test(candLabel)) continue;
+    if (model.tokenize(candLabel, false).length > maxTokens) continue;
+    if (usedLabels.some((prev) => overlap(candLabel, prev) >= 0.65 || low === prev.toLowerCase())) continue;
+
+    usedIntents.add(key);
+    usedLabels.push(candLabel);
+    bannedLow.add(low);
+    fallbackItems.push({
+      id: crypto.randomUUID().replace(/-/g, ""),
+      label: candLabel,
       intent: key,
-    }));
-  } else {
-    const bannedLow = new Set(bannedLabels.map((x) => x.trim().toLowerCase()));
-    items = [];
-    for (const [key, body] of EXTRA_FALLBACKS) {
-      if (bannedIntents.has(key)) continue;
-      const candLabel = body.replace("{topic}", topic);
-      if (bannedLow.has(candLabel.toLowerCase())) continue;
-      items.push({ label: candLabel, intent: key });
-      if (items.length === count) break;
-    }
-    if (items.length < count) {
-      throw new PipelineError("NO_VALID_SUGGESTION_SET");
-    }
+      source: "contextual_fallback:" + FALLBACK[0],
+      schema_version: SCHEMA_VERSION,
+    });
   }
 
-  return validateCandidates(
-    items,
-    snapshot,
-    model,
-    settings,
-    "contextual_fallback:" + FALLBACK[0],
-    count,
-    bannedIntents,
-    bannedLabels,
-  );
+  const combined = [...bestPartial, ...fallbackItems];
+  if (combined.length < count) {
+    throw new PipelineError("NO_VALID_SUGGESTION_SET");
+  }
+  return combined.slice(0, count);
 }

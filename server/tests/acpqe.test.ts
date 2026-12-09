@@ -231,6 +231,32 @@ describe("M02–M06 Pipeline Modules", () => {
         "local_qwen",
       ),
     ).toThrow("CANDIDATE_CONTENT_INVALID");
+
+    // Regression: clicking a fallback suggestion ("... konusunu daha açık anlat") with count=5 must NEVER throw CANDIDATE_REPEATED
+    const repeatedSnap: ContextSnapshot = {
+      ...snap,
+      current_query: "Bu planı bir sonraki projemde nasıl uygulayacağım konusunu daha açık anlat",
+      answer: "Bir sonraki projenizde bu planı aşamalı olarak uygulayabilirsiniz.",
+    };
+    const fiveNonRepeating = await generateCandidates(
+      repeatedSnap,
+      intent,
+      model,
+      defaultCfg,
+      async () => ({
+        text: JSON.stringify([
+          { label: repeatedSnap.current_query, intent: "clarify" },
+          { label: "Bu planı üretim ortamında doğrulamak için test listesi çıkar", intent: "test_cases" },
+        ]),
+        metrics: { finish_reason: "stop" },
+      }),
+      { count: 5 },
+    );
+    expect(fiveNonRepeating).toHaveLength(5);
+    expect(new Set(fiveNonRepeating.map((c) => c.intent)).size).toBe(5);
+    expect(fiveNonRepeating.every((c) => c.label.toLowerCase() !== repeatedSnap.current_query.toLowerCase())).toBe(true);
+    // The 1 valid LLM card should be preserved ("local_qwen") and the remaining 4 cleanly filled via contextual_fallback
+    expect(fiveNonRepeating.some((c) => c.source === "local_qwen")).toBe(true);
   });
 
   it("M04 ranks 3 candidates deterministically and M05 injects fidelity shield within token cap", () => {

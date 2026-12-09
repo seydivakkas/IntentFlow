@@ -637,8 +637,24 @@ export const ChatPage: React.FC = () => {
             )}
 
             {latest && latest.status === "suggestions_failed" && (
-              <div className="if-alert-warn">
-                Yanıt kaydedildi ancak üç geçerli takip önerisi üretilemedi: {dash(latest.error_code)}
+              <div className="if-alert-warn if-between">
+                <span>
+                  Yanıt kaydedildi ancak {config?.NUM_SUGGESTIONS ?? 3} geçerli takip önerisi üretilemedi:{" "}
+                  {dash(latest.error_code)}
+                </span>
+                <button
+                  type="button"
+                  className="if-btn if-btn-sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void refreshCards(latest.turn_id, {
+                      toastMsg: "Takip önerileri yeniden üretildi.",
+                    })
+                  }
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  <span>Önerileri yeniden üret</span>
+                </button>
               </div>
             )}
 

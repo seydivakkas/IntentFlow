@@ -113,21 +113,27 @@ def generate(snapshot, intent, model, settings, run, style="Dengeli", exclude_in
     if not re.search(r"[çğıöşüÇĞİÖŞÜ]|\b(nedir|nasıl|anlat|örnek|için|ile)\b", snapshot.current_query, re.I):
         raise PipelineError("NO_VALID_SUGGESTION_SET")
     if count == 3 and not banned_intents and not banned_labels:
-        items = [{"label": body.format(topic=topic), "intent": key} for key, body in FALLBACK[1].items()]
+        pool = list(FALLBACK[1].items()) + [(k, b) for k, b in EXTRA_FALLBACKS if k not in FALLBACK[1]]
     else:
-        banned_low = {str(x).strip().casefold() for x in banned_labels}
-        items = []
-        for key, body in EXTRA_FALLBACKS:
-            if key in banned_intents:
-                continue
-            cand_label = body.format(topic=topic)
-            if cand_label.casefold() in banned_low:
-                continue
-            items.append({"label": cand_label, "intent": key})
-            if len(items) == count:
-                break
-        if len(items) < count:
-            raise PipelineError("NO_VALID_SUGGESTION_SET")
+        pool = list(EXTRA_FALLBACKS)
+    banned_low = {
+        str(x).strip().casefold() for x in banned_labels
+    } | {snapshot.current_query.strip().casefold(), snapshot.answer.strip().casefold()}
+    items = []
+    used_intents = set(banned_intents)
+    for key, body in pool:
+        if key in used_intents:
+            continue
+        cand_label = body.format(topic=topic).strip()
+        if cand_label.casefold() in banned_low:
+            continue
+        used_intents.add(key)
+        banned_low.add(cand_label.casefold())
+        items.append({"label": cand_label, "intent": key})
+        if len(items) == count:
+            break
+    if len(items) < count:
+        raise PipelineError("NO_VALID_SUGGESTION_SET")
     return validate(
         items,
         snapshot,

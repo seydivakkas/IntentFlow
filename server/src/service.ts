@@ -870,7 +870,11 @@ export class Service {
         (c) => {
           const convo = this.db.conversation(c, cid);
           const latest = this.latestTurnRow(c, cid);
-          if (!latest || String(latest.id) !== tid || String(latest.status) !== "complete") {
+          if (
+            !latest ||
+            String(latest.id) !== tid ||
+            (String(latest.status) !== "complete" && String(latest.status) !== "suggestions_failed")
+          ) {
             throw new PipelineError("STALE_SUGGESTION");
           }
           let cfgChanged = false;
@@ -1062,9 +1066,11 @@ export class Service {
                 this.recordEvent(c, cid, prep.convo, q, "impression", tid);
               }
             }
+            c.prepare("UPDATE turns SET status='complete', error_code=NULL WHERE id=?").run(tid);
             c.exec("RELEASE refresh_candidates");
           } catch (e) {
             c.exec("ROLLBACK TO refresh_candidates");
+            c.prepare("UPDATE turns SET status='complete', error_code=NULL WHERE id=?").run(tid);
             c.exec("RELEASE refresh_candidates");
             throw e;
           }
