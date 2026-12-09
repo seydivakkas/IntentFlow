@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import * as Switch from "@radix-ui/react-switch";
+import * as Tabs from "@radix-ui/react-tabs";
 import {
   VALID_BUDGET_MODES,
   VALID_COMPRESSIONS,
@@ -300,30 +302,26 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="if-stack">
-      <div className="if-tabs">
-        {(
-          [
-            ["inference", "Inference"],
-            ["context", "Bağlam & Bütçe"],
-            ["prompt", "Öneri ve prompt"],
-            ["ranking", "Ranking"],
-            ["learning", "Öğrenme"],
-            ["appearance", "Görünüm"],
-          ] as ReadonlyArray<[SettingsTab, string]>
-        ).map(([id, lbl]) => (
-          <button
-            key={id}
-            type="button"
-            className={`if-tab ${tab === id ? "active" : ""}`}
-            onClick={() => setTab(id)}
-          >
-            {lbl}
-          </button>
-        ))}
-      </div>
+      <Tabs.Root value={tab} onValueChange={(v) => setTab(v as SettingsTab)} className="if-stack">
+        <Tabs.List className="if-tabs" aria-label="Ayar kategorileri">
+          {(
+            [
+              ["inference", "Inference"],
+              ["context", "Bağlam & Bütçe"],
+              ["prompt", "Öneri ve prompt"],
+              ["ranking", "Ranking"],
+              ["learning", "Öğrenme"],
+              ["appearance", "Görünüm"],
+            ] as ReadonlyArray<[SettingsTab, string]>
+          ).map(([id, lbl]) => (
+            <Tabs.Trigger key={id} value={id} className="if-tab">
+              {lbl}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
 
-      {tab === "inference" && (
-        <div className="if-panel if-stack">
+        <Tabs.Content value="inference">
+          <div className="if-panel if-stack">
           <h3 style={{ margin: 0 }}>Üretim parametreleri</h3>
           <div className="if-grid-2">
             <div>
@@ -419,9 +417,9 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        </Tabs.Content>
 
-      {tab === "context" && (
+        <Tabs.Content value="context">
         <div className="if-stack">
           <div className="if-panel if-stack">
             <h3 style={{ margin: 0 }}>Adaptive Budget Allocation</h3>
@@ -596,9 +594,9 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        </Tabs.Content>
 
-      {tab === "prompt" && (
+        <Tabs.Content value="prompt">
         <div className="if-panel if-stack">
           <div>
             <h3 style={{ margin: "0 0 4px" }}>Next Query Generation &amp; Prompt Expansion</h3>
@@ -686,9 +684,9 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        </Tabs.Content>
 
-      {tab === "ranking" && (
+        <Tabs.Content value="ranking">
         <div className="if-panel if-stack">
           <h3 style={{ margin: 0 }}>Adaptive Ranking</h3>
           {weightSum > 0 ? (
@@ -722,9 +720,9 @@ export const SettingsPage: React.FC = () => {
             ))}
           </div>
         </div>
-      )}
+        </Tabs.Content>
 
-      {tab === "learning" && (
+        <Tabs.Content value="learning">
         <div className="if-panel if-stack">
           <h3 style={{ margin: 0 }}>Behavioral Learning</h3>
           <div className="if-grid-2">
@@ -763,9 +761,9 @@ export const SettingsPage: React.FC = () => {
             </button>
           </div>
         </div>
-      )}
+        </Tabs.Content>
 
-      {tab === "appearance" && (
+        <Tabs.Content value="appearance">
         <div className="if-panel if-stack">
           <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Erişilebilirlik ve Görünüm (anında uygulanır)</h2>
           <div className="if-grid-2">
@@ -817,22 +815,32 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
           </div>
-          <label className="if-row" style={{ cursor: "pointer" }}>
-            <input
-              type="checkbox"
+          <div className="if-switch-row">
+            <label htmlFor="p08-hc-switch" style={{ fontSize: "0.9375rem", cursor: "pointer" }}>
+              Yüksek Kontrast Modu (2px kenarlıklar ve WCAG AAA kontrast)
+            </label>
+            <Switch.Root
+              id="p08-hc-switch"
+              className="if-switch"
               checked={highContrast}
-              onChange={(e) => setHighContrast(e.target.checked)}
-            />
-            <span>Yüksek Kontrast Modu (2px kenarlıklar ve WCAG AAA kontrast)</span>
-          </label>
-          <label className="if-row" style={{ cursor: "pointer" }}>
-            <input
-              type="checkbox"
+              onCheckedChange={setHighContrast}
+            >
+              <Switch.Thumb className="if-switch-thumb" />
+            </Switch.Root>
+          </div>
+          <div className="if-switch-row">
+            <label htmlFor="p08-rm-switch" style={{ fontSize: "0.9375rem", cursor: "pointer" }}>
+              Hareketi Azalt (animasyonları ve 3D hareketleri kapatır)
+            </label>
+            <Switch.Root
+              id="p08-rm-switch"
+              className="if-switch"
               checked={reducedMotion}
-              onChange={(e) => setReducedMotion(e.target.checked)}
-            />
-            <span>Hareketi Azalt (animasyonları ve 3D hareketleri kapatır)</span>
-          </label>
+              onCheckedChange={setReducedMotion}
+            >
+              <Switch.Thumb className="if-switch-thumb" />
+            </Switch.Root>
+          </div>
           <hr style={{ border: 0, borderTop: "1px solid var(--if-border)", width: "100%", margin: "4px 0" }} />
           <label className="if-row" style={{ cursor: "pointer" }}>
             <input type="checkbox" checked={showScores} onChange={(e) => setShowScores(e.target.checked)} />
@@ -881,7 +889,8 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        </Tabs.Content>
+      </Tabs.Root>
 
       {isDirty && (
         <div className="if-alert-warn">Kaydedilmemiş yapılandırma değişiklikleri var.</div>

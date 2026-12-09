@@ -1,9 +1,12 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
+import * as Popover from "@radix-ui/react-popover";
+import * as Switch from "@radix-ui/react-switch";
 import { Accessibility, Monitor, Moon, Sun, X } from "lucide-react";
 import { useStudio, type FontScale, type ThemePref } from "../context/StudioContext";
 
 /**
- * Single clean Accessibility Panel implementing DESIGN.md Section 6:
+ * Single clean Accessibility Panel implementing DESIGN.md Section 6
+ * backed by @radix-ui/react-popover + @radix-ui/react-switch:
  * 1. Font Size (100% / 115% / 130%)
  * 2. High Contrast Mode (data-contrast="high", 2px borders, WCAG AAA)
  * 3. Theme (Light / Dark / System)
@@ -24,58 +27,43 @@ export const AccessibilityPanel: React.FC = () => {
     showToast,
   } = useStudio();
 
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!a11yOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setA11yOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [a11yOpen, setA11yOpen]);
-
   const activeCount = (fontScale !== "100" ? 1 : 0) + (highContrast ? 1 : 0) + (reducedMotion ? 1 : 0);
 
   return (
-    <div className="if-a11y-wrap" ref={wrapRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="if-btn if-btn-sm"
-        aria-expanded={a11yOpen}
-        aria-controls="a11y-settings-panel"
-        aria-label="Erişilebilirlik ayarları (Alt+A)"
-        onClick={() => setA11yOpen(!a11yOpen)}
-      >
-        <Accessibility size={15} aria-hidden="true" />
-        <span>Erişilebilirlik{activeCount > 0 ? ` (${activeCount})` : ""}</span>
-      </button>
+    <Popover.Root open={a11yOpen} onOpenChange={setA11yOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          className="if-btn if-btn-sm"
+          aria-label="Erişilebilirlik ayarları (Alt+A)"
+        >
+          <Accessibility size={15} aria-hidden="true" />
+          <span>Erişilebilirlik{activeCount > 0 ? ` (${activeCount})` : ""}</span>
+        </button>
+      </Popover.Trigger>
 
-      {a11yOpen && (
-        <section
+      <Popover.Portal>
+        <Popover.Content
           id="a11y-settings-panel"
-          role="dialog"
+          side="bottom"
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
           aria-label="Erişilebilirlik ayarları"
           className="if-a11y-popover"
         >
           <div className="if-between">
             <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>Erişilebilirlik</h2>
-            <button
-              type="button"
-              className="if-btn if-btn-xs"
-              aria-label="Erişilebilirlik panelini kapat"
-              onClick={() => {
-                setA11yOpen(false);
-                triggerRef.current?.focus();
-              }}
-            >
-              <X size={14} aria-hidden="true" />
-              <span>Kapat</span>
-            </button>
+            <Popover.Close asChild>
+              <button
+                type="button"
+                className="if-btn if-btn-xs"
+                aria-label="Erişilebilirlik panelini kapat"
+              >
+                <X size={14} aria-hidden="true" />
+                <span>Kapat</span>
+              </button>
+            </Popover.Close>
           </div>
 
           {/* 1. Yazı Boyutu */}
@@ -118,20 +106,17 @@ export const AccessibilityPanel: React.FC = () => {
                 2px kenarlıklar ve WCAG AAA kontrast
               </small>
             </div>
-            <button
+            <Switch.Root
               id="a11y-hc-switch"
-              type="button"
-              role="switch"
-              aria-checked={highContrast}
               className="if-switch"
-              onClick={() => {
-                const next = !highContrast;
+              checked={highContrast}
+              onCheckedChange={(next) => {
                 setHighContrast(next);
                 showToast(next ? "Yüksek kontrast modu açıldı." : "Yüksek kontrast modu kapatıldı.");
               }}
             >
-              <span className="if-switch-thumb" aria-hidden="true" />
-            </button>
+              <Switch.Thumb className="if-switch-thumb" />
+            </Switch.Root>
           </div>
 
           {/* 3. Tema */}
@@ -172,23 +157,20 @@ export const AccessibilityPanel: React.FC = () => {
                 Animasyonları ve 3D hareketleri kapatır
               </small>
             </div>
-            <button
+            <Switch.Root
               id="a11y-rm-switch"
-              type="button"
-              role="switch"
-              aria-checked={reducedMotion}
               className="if-switch"
-              onClick={() => {
-                const next = !reducedMotion;
+              checked={reducedMotion}
+              onCheckedChange={(next) => {
                 setReducedMotion(next);
                 showToast(next ? "Hareket azaltma etkinleştirildi." : "Hareket azaltma kapatıldı.");
               }}
             >
-              <span className="if-switch-thumb" aria-hidden="true" />
-            </button>
+              <Switch.Thumb className="if-switch-thumb" />
+            </Switch.Root>
           </div>
-        </section>
-      )}
-    </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 };

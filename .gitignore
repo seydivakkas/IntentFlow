@@ -26,3 +26,7 @@ server/dist/
 web/dist/
 .vite/
 *.tsbuildinfo
+
+# Locally installed third-party agent skills
+.agents/skills/
+skills-lock.json

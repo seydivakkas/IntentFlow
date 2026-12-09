@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { useStudio, type PageId, type SugViewMode, type ThemePref } from "../context/StudioContext";
 import { api, LocalApiError } from "../lib/api";
 
@@ -37,8 +38,6 @@ export const CommandPalette: React.FC = () => {
   } = useStudio();
 
   const [query, setQuery] = useState("");
-  if (!cmdOpen) return null;
-
   const q = query.trim().toLowerCase();
   const convoConsent = Boolean(conversationData?.conversation?.consent);
 
@@ -90,22 +89,40 @@ export const CommandPalette: React.FC = () => {
   const filteredPages = ALL_PAGES.filter((p) => !q || `${p.id} ${p.label}`.toLowerCase().includes(q));
 
   return (
-    <div className="if-modal-backdrop" onClick={close} role="dialog" aria-modal="true" aria-label="Hızlı komut">
-      <div className="if-modal if-stack" onClick={(e) => e.stopPropagation()}>
-        <div className="if-between">
-          <strong>Hızlı komut</strong>
-          <button type="button" className="if-btn if-btn-xs" onClick={close}>
-            ESC
-          </button>
-        </div>
+    <Dialog.Root
+      open={cmdOpen}
+      onOpenChange={(open) => {
+        if (!open) close();
+        else setCmdOpen(true);
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="if-modal-backdrop" />
+        <Dialog.Content className="if-modal if-stack if-dialog-content">
+          <div className="if-between">
+            <Dialog.Title style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>Hızlı komut</Dialog.Title>
+            <Dialog.Close asChild>
+              <button type="button" className="if-btn if-btn-xs" aria-label="Hızlı komutu kapat">
+                Kapat (ESC)
+              </button>
+            </Dialog.Close>
+          </div>
+          <Dialog.Description className="sr-only">
+            Sayfalar, tema, öneri stratejisi ve hızlı eylemler arasında arama yapın.
+          </Dialog.Description>
 
-        <input
-          className="if-input"
-          autoFocus
-          placeholder="Sayfa adı, tema, strateji, 3D, yeni konuşma..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+          <div>
+            <label htmlFor="cmd-palette-search" className="if-composer-label">
+              Komut veya sayfa ara
+            </label>
+            <input
+              id="cmd-palette-search"
+              className="if-input"
+              placeholder="Sayfa adı, tema, strateji, 3D, yeni konuşma..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
 
         {filteredPages.length > 0 && (
           <div className="if-stack" style={{ gap: 5 }}>
@@ -212,12 +229,12 @@ export const CommandPalette: React.FC = () => {
             </button>
           )}
 
-          {(!q || ["tema", "gündüz", "gece", "sistem", "renk"].some((k) => q.includes(k))) && (
+          {(!q || ["tema", "açık", "koyu", "gündüz", "gece", "sistem", "renk"].some((k) => q.includes(k))) && (
             <div className="if-grid-3" style={{ gap: 6 }}>
               {(
                 [
-                  ["Gündüz", "light"],
-                  ["Gece", "dark"],
+                  ["Açık", "light"],
+                  ["Koyu", "dark"],
                   ["Sistem", "auto"],
                 ] as ReadonlyArray<[string, ThemePref]>
               ).map(([lbl, pref]) => (
@@ -236,7 +253,8 @@ export const CommandPalette: React.FC = () => {
             </div>
           )}
         </div>
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

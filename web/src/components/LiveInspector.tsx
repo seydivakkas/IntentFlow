@@ -1,6 +1,7 @@
 import React from "react";
+import * as Tabs from "@radix-ui/react-tabs";
 import type { TurnResponse } from "@shared/types";
-import { useStudio } from "../context/StudioContext";
+import { useStudio, type InspectorTab } from "../context/StudioContext";
 import { api, LocalApiError, newRequestKey } from "../lib/api";
 import {
   dash,
@@ -90,36 +91,24 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({ latest }) => {
   const compStatus = analysis ? formatCompressionStatus(analysis) : null;
 
   return (
-    <aside className="if-panel if-stack" style={{ position: "sticky", top: 16 }}>
-      <div className="if-between">
-        <strong style={{ fontSize: 15 }}>Canlı Boru Hattı</strong>
-        <div className="if-segmented">
-          <button
-            type="button"
-            className={`if-seg-btn ${inspectorTab === "context" ? "active" : ""}`}
-            onClick={() => setInspectorTab("context")}
-          >
-            Bağlam
-          </button>
-          <button
-            type="button"
-            className={`if-seg-btn ${inspectorTab === "scores" ? "active" : ""}`}
-            onClick={() => setInspectorTab("scores")}
-          >
-            Skorlar
-          </button>
-          <button
-            type="button"
-            className={`if-seg-btn ${inspectorTab === "prompt" ? "active" : ""}`}
-            onClick={() => setInspectorTab("prompt")}
-          >
-            Prompt
-          </button>
+    <aside className="if-panel if-stack" aria-label="Canlı Boru Hattı" style={{ position: "sticky", top: 16 }}>
+      <Tabs.Root value={inspectorTab} onValueChange={(v) => setInspectorTab(v as InspectorTab)} className="if-stack">
+        <div className="if-between">
+          <h2 style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700 }}>Canlı Boru Hattı</h2>
+          <Tabs.List className="if-segmented" aria-label="Boru hattı sekmeleri">
+            <Tabs.Trigger value="context" className="if-seg-btn">
+              Bağlam
+            </Tabs.Trigger>
+            <Tabs.Trigger value="scores" className="if-seg-btn">
+              Skorlar
+            </Tabs.Trigger>
+            <Tabs.Trigger value="prompt" className="if-seg-btn">
+              Prompt
+            </Tabs.Trigger>
+          </Tabs.List>
         </div>
-      </div>
 
-      {inspectorTab === "context" && (
-        <div className="if-stack" style={{ gap: 10 }}>
+        <Tabs.Content value="context" className="if-stack" style={{ gap: 10 }}>
           {!snap ? (
             <div className="if-panel-soft">
               <small className="if-muted">Bağlam kaydı: -</small>
@@ -238,11 +227,9 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({ latest }) => {
           <button type="button" className="if-btn if-btn-block" onClick={() => setPage("P02")}>
             Tam bağlam analizi (P02)
           </button>
-        </div>
-      )}
+        </Tabs.Content>
 
-      {inspectorTab === "scores" && (
-        <div className="if-stack" style={{ gap: 10 }}>
+        <Tabs.Content value="scores" className="if-stack" style={{ gap: 10 }}>
           {!latest?.suggestions?.length ? (
             <div className="if-panel-soft">
               <small className="if-muted">Öneri skoru: -</small>
@@ -284,11 +271,9 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({ latest }) => {
               </button>
             </>
           )}
-        </div>
-      )}
+        </Tabs.Content>
 
-      {inspectorTab === "prompt" && (
-        <div className="if-stack" style={{ gap: 10 }}>
+        <Tabs.Content value="prompt" className="if-stack" style={{ gap: 10 }}>
           {previewPrompt?.expanded_prompt ? (
             <>
               <div className="if-panel-soft if-stack" style={{ gap: 5 }}>
@@ -346,8 +331,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({ latest }) => {
               </small>
             </div>
           )}
-        </div>
-      )}
+        </Tabs.Content>
+      </Tabs.Root>
     </aside>
   );
 };
