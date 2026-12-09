@@ -449,4 +449,52 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
     }).toThrow("EXTERNAL_NETWORK_BLOCKED");
     expect(blockedAttempts()).toBe(before + 6);
   });
+
+  it("accepts large multi-byte prompts (>32k chars / >256KB) and validates /v1/speech/transcribe schema", async () => {
+    const ws = createTempWorkspace();
+    cleanupDirs.push(ws.dir);
+    const { app } = await createApp({
+      configPath: ws.configPath,
+      port: PORT,
+      modelOverride: makeStubModel(ws.configPath),
+      skipAutoModel: true,
+      skipOfflineGuard: true,
+    });
+    try {
+      const created = await app.inject({
+        method: "POST",
+        url: "/v1/conversations",
+        headers: localHeaders,
+        payload: { consent: false },
+      });
+      expect(created.statusCode).toBe(200);
+      const cid = created.json().id as string;
+
+      // 145,000 Turkish chars ('ğ') = ~290,000 UTF-8 bytes (> old 32k char limit AND > old 262,144 byte limit)
+      const largeQuery = `F06.04 KPI tutarlılığı raporu: ${"ğ".repeat(145_000)}`;
+      const largeTurn = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/messages`,
+        headers: localHeaders,
+        payload: {
+          query: largeQuery,
+          request_key: crypto.randomUUID().replace(/-/g, ""),
+        },
+      });
+      expect(largeTurn.statusCode).toBe(200);
+      expect(largeTurn.json().status).toBe("complete");
+
+      // Invalid short speech payload is rejected cleanly with 422 REQUEST_VALIDATION_FAILED
+      const badSpeech = await app.inject({
+        method: "POST",
+        url: "/v1/speech/transcribe",
+        headers: localHeaders,
+        payload: { audio_base64: "short" },
+      });
+      expect(badSpeech.statusCode).toBe(422);
+      expect(badSpeech.json().error_code).toBe("REQUEST_VALIDATION_FAILED");
+    } finally {
+      await app.close();
+    }
+  });
 });

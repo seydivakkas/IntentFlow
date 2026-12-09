@@ -78,6 +78,9 @@ export const api = {
     ),
   generateImage: (prompt: string) =>
     request<{ image_base64: string; model: string }>("POST", "/v1/images/generate", { prompt }),
+  speechStatus: () => request<{ available: boolean; engine: string | null }>("GET", "/v1/speech/status"),
+  transcribeAudio: (audio_base64: string) =>
+    request<{ text: string; model: string }>("POST", "/v1/speech/transcribe", { audio_base64 }),
   executeSuggestion: (cid: string, sid: string, request_key: string) =>
     request<TurnResponse>("POST", `/v1/conversations/${cid}/suggestions/${sid}/execute`, { request_key }),
   previewSuggestion: (cid: string, sid: string) =>

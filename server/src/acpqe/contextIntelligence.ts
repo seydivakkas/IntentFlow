@@ -763,7 +763,8 @@ export function buildContext(
   const cap = Math.min(Math.floor(cfg.MAX_CONTEXT_TOKENS / 2), 1200);
   const query = rows[rows.length - 2].content;
   const answer = rows[rows.length - 1].content;
-  const current = clipTokens(query, tokenize, Math.floor(cap / 3));
+  const currentLimit = Math.floor(cap / 3);
+  let current = clipTokens(query, tokenize, currentLimit);
   let reply = clipTokens(answer, tokenize, Math.floor(cap / 3));
 
   const pinnedSet = new Set(plan.pinned_message_ids);
@@ -819,6 +820,10 @@ export function buildContext(
   }
   while (tokenize(summary, false).length > cap && reply.length > 0) {
     reply = reply.slice(0, Math.floor(reply.length / 2));
+    summary = pack();
+  }
+  while (tokenize(summary, false).length > cap && current.length > 16) {
+    current = current.slice(0, Math.floor(current.length / 2));
     summary = pack();
   }
   if (tokenize(summary, false).length > cap) {

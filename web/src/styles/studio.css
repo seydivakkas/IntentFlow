@@ -302,7 +302,7 @@ pre,
   flex: 1;
   overflow-y: auto;
   padding: 20px 24px 0;
-  max-width: 1480px;
+  max-width: min(1680px, 100%);
   width: 100%;
   margin: 0 auto;
 }
@@ -782,6 +782,11 @@ pre,
 }
 
 /* Chat Message Stream — Strict DESIGN.md Section 3 Separation */
+.if-chat-main {
+  min-width: 0;
+  width: 100%;
+}
+
 .if-chat-log {
   display: flex;
   flex-direction: column;
@@ -794,7 +799,8 @@ pre,
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-primary);
-  max-width: min(100%, 70ch);
+  width: fit-content;
+  max-width: min(94%, 104ch);
   align-self: flex-start;
 }
 
@@ -808,7 +814,8 @@ pre,
 
 .if-msg.user {
   align-self: flex-end;
-  max-width: 75%;
+  width: fit-content;
+  max-width: 88%;
   background: var(--bg-user-msg);
   border-color: var(--bg-user-msg);
   color: var(--text-on-user);
@@ -873,8 +880,26 @@ pre,
 }
 
 .if-composer .if-textarea {
-  min-height: 50px;
-  max-height: 160px;
+  min-height: 54px;
+  max-height: 380px;
+}
+
+.if-composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.if-composer-head .if-composer-label {
+  margin-bottom: 0;
+}
+
+.if-composer-meta {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 [data-theme="light"] .if-composer {

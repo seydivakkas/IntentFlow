@@ -12,7 +12,7 @@ import { FoundationError, PipelineError } from "./acpqe/contracts.js";
 import { buildDefaultRuntimeConfig, loadBaseSettings } from "./config.js";
 import { Database } from "./db.js";
 import { LocalGgufModel } from "./llm/gguf.js";
-import { generateOllamaImage } from "./llm/ollama.js";
+import { generateOllamaImage, getLocalSpeechStatus, transcribeLocalAudio } from "./llm/ollama.js";
 import type { ModelAdapter } from "./llm/types.js";
 import { installOfflineGuard } from "./offline.js";
 import { Service } from "./service.js";
@@ -25,9 +25,12 @@ const CreateSchema = z
   })
   .strict();
 
+const MAX_HTTP_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_USER_QUERY_CHARS = 250_000;
+
 const MessageSchema = z
   .object({
-    query: z.string().min(1).max(32000),
+    query: z.string().min(1).max(MAX_USER_QUERY_CHARS),
     request_key: z.string().regex(HEX32),
     images: z.array(z.string().max(8_000_000)).max(3).optional(),
   })
@@ -36,6 +39,12 @@ const MessageSchema = z
 const ImageGenSchema = z
   .object({
     prompt: z.string().min(1).max(4000),
+  })
+  .strict();
+
+const SpeechTranscribeSchema = z
+  .object({
+    audio_base64: z.string().min(64).max(12_000_000),
   })
   .strict();
 
@@ -184,7 +193,7 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
 
   const app = Fastify({
     logger: false,
-    bodyLimit: 262144,
+    bodyLimit: MAX_HTTP_BODY_BYTES,
     trustProxy: false,
   });
 
@@ -245,7 +254,7 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
       }
       const cl = req.headers["content-length"];
       if ((req.method === "POST" || req.method === "PUT" || req.method === "DELETE") && cl !== undefined) {
-        if (!/^\d+$/.test(cl) || Number(cl) > 262144) {
+        if (!/^\d+$/.test(cl) || Number(cl) > MAX_HTTP_BODY_BYTES) {
           return sendError(reply, 413, "INVALID_REQUEST_SIZE", corr);
         }
       }
@@ -347,6 +356,13 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
   app.post("/v1/images/generate", async (req) => {
     const body = parseBody(ImageGenSchema, req.body);
     return generateOllamaImage(body.prompt);
+  });
+
+  app.get("/v1/speech/status", async () => getLocalSpeechStatus());
+
+  app.post("/v1/speech/transcribe", async (req) => {
+    const body = parseBody(SpeechTranscribeSchema, req.body);
+    return transcribeLocalAudio(body.audio_base64);
   });
 
   app.post<{ Params: { cid: string; sid: string } }>(

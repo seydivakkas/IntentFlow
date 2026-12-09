@@ -20,6 +20,7 @@ import { LiveInspector } from "../components/LiveInspector";
 import { SuggestionCard } from "../components/SuggestionCard";
 import { useStudio, type SugViewMode } from "../context/StudioContext";
 import { api, LocalApiError, newRequestKey } from "../lib/api";
+import { describeMicError, describeSpeechError, encodeMonoWavBase64 } from "../lib/audio";
 import {
   backendMode,
   dash,
@@ -83,7 +84,18 @@ export const ChatPage: React.FC = () => {
   const plusWrapRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const audioRecorderRef = useRef<{ stop: () => Promise<void>; abort: () => void } | null>(null);
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 54), 380);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 380 ? "auto" : "hidden";
+  }, [input]);
 
   useEffect(() => {
     if (!plusMenuOpen) return;
@@ -99,6 +111,7 @@ export const ChatPage: React.FC = () => {
   useEffect(() => {
     return () => {
       recognitionRef.current?.stop();
+      audioRecorderRef.current?.abort();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -210,33 +223,146 @@ export const ChatPage: React.FC = () => {
   const handleTextFile = (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    if (file.size > 200 * 1024) {
-      showToast("Metin dosyası en fazla 200 KB olabilir.");
+    if (file.size > 512 * 1024) {
+      showToast("Metin dosyası en fazla 512 KB olabilir.");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const content = typeof reader.result === "string" ? reader.result : "";
       if (content) {
-        setInput((prev) => `${prev ? prev + "\n\n" : ""}[Dosya: ${file.name}]\n${content}`);
+        setInput((prev) => `${prev ? prev + "\n\n" : ""}[Dosya: ${file.name}]\n${content}`.slice(0, 250_000));
         showToast(`${file.name} mesaj kutusuna eklendi.`);
       }
     };
     reader.readAsText(file, "utf-8");
   };
 
-  const toggleVoiceInput = () => {
+  const toggleVoiceInput = async () => {
     if (listening) {
+      if (audioRecorderRef.current) {
+        const rec = audioRecorderRef.current;
+        audioRecorderRef.current = null;
+        setListening(false);
+        await rec.stop();
+        return;
+      }
       recognitionRef.current?.stop();
       setListening(false);
       return;
     }
+
+    // 1. Pre-flight microphone permission & hardware check via getUserMedia
+    let micStream: MediaStream | null = null;
+    if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        showToast(describeMicError(err));
+        return;
+      }
+    }
+
+    // 2. If a local offline Whisper binary is installed, record crisp mono PCM WAV cleanly offline
+    let localSttAvailable = false;
+    try {
+      const st = await api.speechStatus();
+      localSttAvailable = st.available;
+    } catch {
+      localSttAvailable = false;
+    }
+
+    const AudioCtx =
+      typeof window !== "undefined"
+        ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+        : undefined;
+
+    if (localSttAvailable && micStream && AudioCtx) {
+      try {
+        const ctx = new AudioCtx();
+        if (ctx.state === "suspended") {
+          await ctx.resume();
+        }
+        const source = ctx.createMediaStreamSource(micStream);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0;
+
+        const chunks: Float32Array[] = [];
+        const maxSamples = ctx.sampleRate * 45;
+        let recorded = 0;
+
+        processor.onaudioprocess = (ev) => {
+          if (recorded >= maxSamples) return;
+          const ch = ev.inputBuffer.getChannelData(0);
+          chunks.push(new Float32Array(ch));
+          recorded += ch.length;
+        };
+
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(ctx.destination);
+
+        const cleanupAudio = () => {
+          processor.onaudioprocess = null;
+          try {
+            source.disconnect();
+            processor.disconnect();
+            silentGain.disconnect();
+          } catch {
+            // ignore disconnect errors
+          }
+          micStream?.getTracks().forEach((t) => t.stop());
+          void ctx.close().catch(() => undefined);
+        };
+
+        audioRecorderRef.current = {
+          abort: cleanupAudio,
+          stop: async () => {
+            const sampleRate = ctx.sampleRate || 16000;
+            cleanupAudio();
+            const b64 = encodeMonoWavBase64(chunks, sampleRate, 16000);
+            if (!b64) {
+              showToast("Ses kaydı boş; tekrar deneyin.");
+              return;
+            }
+            setBusyState(true, "Ses yerel Whisper motoru ile metne dönüştürülüyor...");
+            try {
+              const res = await api.transcribeAudio(b64);
+              if (res.text) {
+                setInput((prev) => (prev ? `${prev} ${res.text}` : res.text));
+                showToast(`Ses metne dönüştürüldü (${res.model}).`);
+              } else {
+                showToast("Ses kaydında anlaşılır konuşma algılanmadı.");
+              }
+            } catch (err) {
+              const code = err instanceof LocalApiError ? err.code : "SPEECH_ERROR";
+              showToast(`Ses çözümleme hatası: ${code}`);
+            } finally {
+              setBusyState(false);
+            }
+          },
+        };
+
+        setListening(true);
+        showToast("Yerel ses kaydı başladı... Bitirmek için tekrar mikrofon düğmesine basın.");
+        return;
+      } catch (err) {
+        micStream.getTracks().forEach((t) => t.stop());
+        showToast(describeMicError(err));
+        return;
+      }
+    }
+
+    // Release probe stream before handing microphone to browser SpeechRecognition
+    micStream?.getTracks().forEach((t) => t.stop());
+
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
         interimResults: boolean;
         onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        onerror: ((e: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
         stop: () => void;
@@ -245,7 +371,7 @@ export const ChatPage: React.FC = () => {
         lang: string;
         interimResults: boolean;
         onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        onerror: ((e: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
         stop: () => void;
@@ -253,29 +379,34 @@ export const ChatPage: React.FC = () => {
     };
     const Rec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
     if (!Rec) {
-      showToast("Bu tarayıcıda sesle yazma (SpeechRecognition) desteklenmiyor.");
+      showToast("Bu tarayıcıda SpeechRecognition yok; çevrimdışı ses için yerel whisper kurabilirsiniz.");
       return;
     }
-    const rec = new Rec();
-    rec.lang = "tr-TR";
-    rec.interimResults = false;
-    rec.onresult = (e) => {
-      const transcript = Array.from(e.results)
-        .map((r) => r[0]?.transcript ?? "")
-        .join(" ")
-        .trim();
-      if (transcript) {
-        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
-    };
-    rec.onerror = () => {
+    try {
+      const rec = new Rec();
+      rec.lang = "tr-TR";
+      rec.interimResults = false;
+      rec.onresult = (e) => {
+        const transcript = Array.from(e.results)
+          .map((r) => r[0]?.transcript ?? "")
+          .join(" ")
+          .trim();
+        if (transcript) {
+          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      };
+      rec.onerror = (e) => {
+        setListening(false);
+        showToast(describeSpeechError(String(e?.error ?? "")));
+      };
+      rec.onend = () => setListening(false);
+      recognitionRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch (err) {
       setListening(false);
-      showToast("Mikrofon erişimi veya ses algılama başarısız oldu.");
-    };
-    rec.onend = () => setListening(false);
-    recognitionRef.current = rec;
-    setListening(true);
-    rec.start();
+      showToast(describeMicError(err));
+    }
   };
 
   const toggleSpeakMessage = (msgId: string, text: string) => {
@@ -524,7 +655,7 @@ export const ChatPage: React.FC = () => {
         </div>
       ) : (
         <div className={`if-chat-layout ${inspectorOpen ? "with-inspector" : ""}`}>
-          <div className="if-stack">
+          <div className="if-stack if-chat-main">
             {/* Messages Thread — DESIGN.md Section 3: Right User vs Left Assistant, role="log" aria-live="polite" */}
             {messages.length === 0 ? (
               <div className="if-panel" style={{ textAlign: "center", padding: "32px 20px" }}>
@@ -954,9 +1085,16 @@ export const ChatPage: React.FC = () => {
                   void sendUserQuery(input);
                 }}
               >
-                <label htmlFor="chat-composer-input" className="if-composer-label">
-                  {imageGenMode ? "Görüntü oluşturma istemi (yerel Ollama)" : `Mesajınız (${mName})`}
-                </label>
+                <div className="if-composer-head">
+                  <label htmlFor="chat-composer-input" className="if-composer-label">
+                    {imageGenMode ? "Görüntü oluşturma istemi (yerel Ollama)" : `Mesajınız (${mName})`}
+                  </label>
+                  {input.length > 0 && (
+                    <span className="if-composer-meta">
+                      {input.length.toLocaleString("tr-TR")} / 250.000 karakter
+                    </span>
+                  )}
+                </div>
 
                 {(imageGenMode || attachedImages.length > 0) && (
                   <div className="if-attach-strip">
@@ -1049,6 +1187,7 @@ export const ChatPage: React.FC = () => {
                   </div>
 
                   <textarea
+                    ref={composerRef}
                     id="chat-composer-input"
                     className="if-textarea"
                     rows={2}
@@ -1059,6 +1198,7 @@ export const ChatPage: React.FC = () => {
                         : "Sorunuzu yazın... (Enter: gönder, Shift+Enter: yeni satır)"
                     }
                     value={input}
+                    maxLength={250_000}
                     disabled={busy}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {
@@ -1072,11 +1212,11 @@ export const ChatPage: React.FC = () => {
                   <button
                     type="button"
                     className={`if-btn if-btn-mic ${listening ? "listening" : ""}`}
-                    aria-label={listening ? "Sesle yazmayı durdur" : "Sesle mesaj yaz"}
+                    aria-label={listening ? "Ses kaydını durdur ve yazıya çevir" : "Sesle mesaj yaz"}
                     aria-pressed={listening}
                     disabled={busy}
-                    onClick={toggleVoiceInput}
-                    title="Sesle yaz (Mikrofon)"
+                    onClick={() => void toggleVoiceInput()}
+                    title={listening ? "Kaydı durdur" : "Sesle yaz (Mikrofon)"}
                   >
                     {listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
                   </button>

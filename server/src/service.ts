@@ -555,9 +555,10 @@ export class Service {
     if (hasQuery === hasSugg) {
       throw new PipelineError("EXACTLY_ONE_TURN_INPUT_REQUIRED");
     }
+    const maxAllowedQueryChars = Math.max(250_000, this.runtimeCfg.MAX_INPUT_CHARS);
     if (
       hasQuery &&
-      (typeof opts.query !== "string" || !opts.query.trim() || opts.query.length > this.runtimeCfg.MAX_INPUT_CHARS)
+      (typeof opts.query !== "string" || !opts.query.trim() || opts.query.length > maxAllowedQueryChars)
     ) {
       throw new PipelineError("INVALID_USER_MESSAGE");
     }
