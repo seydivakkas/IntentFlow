@@ -463,8 +463,22 @@ export class Service {
     const pinnedSet = this.runtimeCfg.lock_pinned ? new Set(this.pinnedMessageIds(c, cid)) : new Set<string>();
     const totalChars = (): number =>
       history.reduce((acc, r) => acc + r.content.length, 0) + query.length + ANSWER[1].length;
+    const tokenReserve =
+      this.runtimeCfg.MAX_RESPONSE_TOKENS + (this.runtimeCfg.tools_enabled !== false ? 512 : 128);
+    const maxPromptTokens = Math.max(
+      256,
+      Math.min(this.runtimeCfg.MAX_CONTEXT_TOKENS, this.runtimeCfg.N_CTX - tokenReserve),
+    );
+    const totalTokens = (): number =>
+      history.reduce((acc, r) => acc + this.model.tokenize(r.content, false).length + 6, 0) +
+      this.model.tokenize(query, false).length +
+      this.model.tokenize(ANSWER[1], false).length +
+      16;
 
-    while (history.length > 0 && totalChars() > this.runtimeCfg.MAX_INPUT_CHARS) {
+    while (
+      history.length > 0 &&
+      (totalChars() > this.runtimeCfg.MAX_INPUT_CHARS || totalTokens() > maxPromptTokens)
+    ) {
       let evictPair = -1;
       for (let idx = 0; idx < history.length - 1; idx += 2) {
         if (!pinnedSet.has(history[idx].id) && !pinnedSet.has(history[idx + 1].id)) {
@@ -698,6 +712,21 @@ export class Service {
         }
 
         if (toolTrace.length > 0) {
+          if (!answerResult.text) {
+            const summaryPrompt: ChatMessage[] = [
+              prep.promptMessages[0],
+              {
+                role: "user",
+                content: `${prep.queryText}\n\n[Yerel Araç Sonuçları]\n${toolTrace
+                  .map((t) => `${t.name}: ${JSON.stringify(t.result)}`)
+                  .join("\n")}\n\nYukarıdaki araç sonuçlarını kullanarak net ve doğru yanıt ver.`,
+              },
+            ];
+            answerResult = await this.model.generate(summaryPrompt, purpose);
+            totalPromptTok += Number(answerResult.metrics.prompt_tokens ?? 0);
+            totalCompTok += Number(answerResult.metrics.completion_tokens ?? 0);
+            totalLatencyMs += Number(answerResult.metrics.latency_ms ?? 0);
+          }
           if (!answerResult.text) {
             throw new PipelineError("INVALID_MODEL_OUTPUT");
           }
