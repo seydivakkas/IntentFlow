@@ -771,7 +771,7 @@ export const ChatPage: React.FC = () => {
             )}
 
             {/* v3 Suggestions Bar — always left-to-right cards directly below prompt/reply, configurable 1–5 */}
-            {latest && latest.status === "complete" && latest.suggestions.length > 0 && (
+            {!liveAnswer && latest && latest.status === "complete" && latest.suggestions.length > 0 && (
               <div className="if-panel if-stack">
                 {sugView === "hidden" ? (
                   <div className="if-between">
@@ -974,7 +974,7 @@ export const ChatPage: React.FC = () => {
               </div>
             )}
 
-            {latest && latest.status === "suggestions_failed" && (
+            {!liveAnswer && latest && latest.status === "suggestions_failed" && (
               <div className="if-alert-warn if-between">
                 <span>
                   Yanıt kaydedildi ancak {config?.NUM_SUGGESTIONS ?? 3} geçerli takip önerisi üretilemedi:{" "}
