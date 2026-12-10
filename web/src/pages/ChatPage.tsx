@@ -66,6 +66,9 @@ export const ChatPage: React.FC = () => {
   } = useStudio();
 
   const [input, setInput] = useState("");
+  const [activeInference,setActiveInference]=useState<{cid:string;key:string}|null>(null);
+  const [cancelRequested,setCancelRequested]=useState(false);
+  const cancelActive=async()=>{if(!activeInference||cancelRequested)return;setCancelRequested(true);try{await api.cancelInference(activeInference.cid,activeInference.key);setBusyState(true,"İptal isteği gönderildi; işlem sonlanıyor...");}catch(err){setCancelRequested(false);showToast(`İptal iletilemedi: ${err instanceof LocalApiError?err.code:"LOCAL_API_ERROR"}`);}};
   const [liveAnswer, setLiveAnswer] = useState<{ cid: string; query: string; text: string; committed: boolean } | null>(null);
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [newConsent, setNewConsent] = useState(lastConsent);
@@ -190,21 +193,24 @@ export const ChatPage: React.FC = () => {
     const imgs = attachedImages.map((img) => img.dataUrl);
     setPreviewPrompt(null);
     setBusyState(true, `${mName} yanıt ve takip önerileri üretiyor...`);
+    const key=newRequestKey();setActiveInference({cid,key});setCancelRequested(false);
     try {
       setLiveAnswer({ cid, query: queryToSend, text: "", committed: false });
-      await api.sendMessageStreaming(cid, queryToSend, newRequestKey(), imgs.length > 0 ? imgs : undefined, (progress) => {
+      const result=await api.sendMessageStreaming(cid, queryToSend, key, imgs.length > 0 ? imgs : undefined, (progress) => {
         const committed = progress.event === "answer_ready";
         setLiveAnswer({ cid, query: queryToSend, text: progress.text, committed });
         if (committed) setBusyState(true, "Yanıt kaydedildi; takip önerileri hazırlanıyor...");
       });
       setInput("");
       setAttachedImages([]);
+      if(result.error_code)showToast(`Yanıt kaydedildi; öneriler tamamlanmadı: ${result.error_code}`);
       await refreshAll(cid);
     } catch (err) {
       showToast(`Yanıt akışı kesildi: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}. Yeniden göndermeden önce sohbeti kontrol edin.`);
       await refreshAll(cid).catch(() => undefined);
     } finally {
       setLiveAnswer(null);
+      setActiveInference(null);setCancelRequested(false);
       setBusyState(false);
     }
   };
@@ -442,19 +448,22 @@ export const ChatPage: React.FC = () => {
     if (!cid || busy) return;
     setPreviewPrompt(null);
     setBusyState(true, "Öneri genişletiliyor ve yerel modelde çalıştırılıyor...");
+    const key=newRequestKey();setActiveInference({cid,key});setCancelRequested(false);
     try {
       setLiveAnswer({ cid, query: card.label, text: "", committed: false });
-      await api.executeSuggestionStreaming(cid, card.id, newRequestKey(), (progress) => {
+      const result=await api.executeSuggestionStreaming(cid, card.id, key, (progress) => {
         const committed = progress.event === "answer_ready";
         setLiveAnswer({ cid, query: card.label, text: progress.text, committed });
         if (committed) setBusyState(true, "Yanıt kaydedildi; takip önerileri hazırlanıyor...");
       });
+      if(result.error_code)showToast(`Yanıt kaydedildi; öneriler tamamlanmadı: ${result.error_code}`);
       await refreshAll(cid);
     } catch (err) {
       showToast(`Çalıştırma akışı kesildi: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}. Sohbeti kontrol edin.`);
       await refreshAll(cid).catch(() => undefined);
     } finally {
       setLiveAnswer(null);
+      setActiveInference(null);setCancelRequested(false);
       setBusyState(false);
     }
   };
@@ -1048,6 +1057,7 @@ export const ChatPage: React.FC = () => {
             {busy && (
               <div className="if-alert-ok if-between">
                 <span>{busyLabel || "Yerel işlem sürüyor..."}</span>
+                {activeInference&&<button type="button" className="if-btn if-btn-sm" disabled={cancelRequested} onClick={()=>void cancelActive()}>{cancelRequested?"İptal bekleniyor":"Çıkarımı durdur"}</button>}
                 <span className="mono" style={{ fontSize: 12 }}>
                   ● çalışıyor
                 </span>

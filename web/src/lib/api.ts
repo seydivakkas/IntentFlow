@@ -11,6 +11,7 @@ import type {
   RuntimePerformanceResponse,
   PreviewResponse,
   TurnResponse,
+  InferenceStatus,
 } from "@shared/types";
 
 export class LocalApiError extends Error {
@@ -99,6 +100,31 @@ async function streamRequest(path: string, body: unknown, onProgress: (progress:
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }
 
+const terminalStates = new Set(["completed","cancelled","timed_out","failed","interrupted"]);
+async function recoverStream(cid:string,key:string,original:unknown):Promise<TurnResponse>{
+  // Read-only reconnection: never resend the POST or start a second inference.
+  for(let attempt=0;attempt<150;attempt++){
+    let status:InferenceStatus|undefined;
+    try{status=await request<InferenceStatus>("GET",`/v1/conversations/${cid}/inference/${key}`);}
+    catch(err){
+      if(err instanceof LocalApiError&&err.status!==0&&err.status!==404)throw err;
+      if(err instanceof LocalApiError&&err.status===404&&attempt>=2)throw original;
+    }
+    if(status&&terminalStates.has(status.state)){
+      if(status.result)return status.result;
+      throw new LocalApiError(status.error_code??"INFERENCE_INTERRUPTED",400);
+    }
+    await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  throw original;
+}
+function resumableStream(cid:string,key:string,path:string,body:unknown,onProgress:(progress:TurnProgress)=>void){
+  return streamRequest(path,body,onProgress).catch(err=>{
+    if(err instanceof LocalApiError&&err.code!=="STREAM_INCOMPLETE"&&err.code!=="LOCAL_API_UNREACHABLE"&&err.code!=="STREAM_PROTOCOL_ERROR")throw err;
+    return recoverStream(cid,key,err);
+  });
+}
+
 export function newRequestKey(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -121,10 +147,12 @@ export const api = {
       `/v1/conversations/${cid}/messages`,
       images && images.length > 0 ? { query, request_key, images } : { query, request_key },
     ),
+  inferenceStatus:(cid:string,key:string)=>request<InferenceStatus>("GET",`/v1/conversations/${cid}/inference/${key}`),
+  cancelInference:(cid:string,key:string)=>request<InferenceStatus>("POST",`/v1/conversations/${cid}/inference/${key}/cancel`,{}),
   sendMessageStreaming: (cid: string, query: string, request_key: string, images: string[] | undefined, onProgress: (progress: TurnProgress) => void) =>
-    streamRequest(`/v1/conversations/${cid}/messages/stream`, { query, request_key, ...(images?.length ? { images } : {}) }, onProgress),
+    resumableStream(cid,request_key,`/v1/conversations/${cid}/messages/stream`, { query, request_key, ...(images?.length ? { images } : {}) }, onProgress),
   executeSuggestionStreaming: (cid: string, sid: string, request_key: string, onProgress: (progress: TurnProgress) => void) =>
-    streamRequest(`/v1/conversations/${cid}/suggestions/${sid}/execute/stream`, { request_key }, onProgress),
+    resumableStream(cid,request_key,`/v1/conversations/${cid}/suggestions/${sid}/execute/stream`, { request_key }, onProgress),
   generateImage: (prompt: string) =>
     request<{ image_base64: string; model: string }>("POST", "/v1/images/generate", { prompt }),
   speechStatus: () => request<{ available: boolean; engine: string | null }>("GET", "/v1/speech/status"),
