@@ -243,7 +243,7 @@ export async function generateCandidates(
     if (!/[çğıöşüÇĞİÖŞÜ]|\b(nedir|nasıl|anlat|örnek|için|ile)\b/i.test(snapshot.current_query)) {
       throw new PipelineError("NO_VALID_SUGGESTION_SET");
     }
-  
+
     const usedIntents = new Set<string>([...bannedIntents, ...bestPartial.map((c) => c.intent)]);
     const usedLabels: string[] = bestPartial.map((c) => c.label);
     const bannedLow = new Set<string>([
@@ -253,7 +253,7 @@ export async function generateCandidates(
       snapshot.answer.trim().toLowerCase(),
     ]);
     const maxTokens = Math.min(64, settings.MAX_SUGGESTION_TOKENS);
-  
+
     const fallbackPool: ReadonlyArray<[IntentKey, string]> =
       count === 3 && bestPartial.length === 0 && bannedIntents.size === 0 && bannedLabels.length === 0
         ? [
@@ -261,7 +261,7 @@ export async function generateCandidates(
             ...EXTRA_FALLBACKS.filter(([k]) => !(k in FALLBACK[1])),
           ]
         : EXTRA_FALLBACKS;
-  
+
     const fallbackItems: CandidateQuery[] = [];
     for (const [key, body] of fallbackPool) {
       if (bestPartial.length + fallbackItems.length >= count) break;
@@ -272,7 +272,7 @@ export async function generateCandidates(
       if (candLabel.length < 5 || candLabel.length > 180 || FORBIDDEN_RE.test(candLabel)) continue;
       if (model.tokenize(candLabel, false).length > maxTokens) continue;
       if (usedLabels.some((prev) => overlap(candLabel, prev) >= 0.65 || low === prev.toLowerCase())) continue;
-  
+
       usedIntents.add(key);
       usedLabels.push(candLabel);
       bannedLow.add(low);
@@ -284,7 +284,7 @@ export async function generateCandidates(
         schema_version: SCHEMA_VERSION,
       });
     }
-  
+
     const combined = [...bestPartial, ...fallbackItems];
     if (combined.length < count) {
       throw new PipelineError("NO_VALID_SUGGESTION_SET");
