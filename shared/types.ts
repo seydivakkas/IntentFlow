@@ -160,6 +160,7 @@ export interface RuntimeConfigData {
   lock_code: boolean;
   lock_pinned: boolean;
   budget_mode: BudgetMode;
+  tools_enabled?: boolean;
 }
 
 export interface ConfigView extends RuntimeConfigData {

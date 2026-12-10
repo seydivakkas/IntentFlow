@@ -11,7 +11,7 @@ import type { LoadMetrics, LocalModelItem, RuntimeConfigData } from "../../../sh
 import { FoundationError } from "../acpqe/contracts.js";
 import { computeConfigHash } from "../config.js";
 import { blockedAttempts } from "../offline.js";
-import type { ChatMessage, GenerationResult, ModelAdapter } from "./types.js";
+import type { ChatMessage, GenerationResult, ModelAdapter, OllamaToolCall, OllamaToolDef } from "./types.js";
 
 export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
@@ -198,6 +198,7 @@ export class OllamaModel implements ModelAdapter {
   public async generate(
     messages: ChatMessage[],
     purpose: "answer" | "suggestions" | "expanded_prompt" = "answer",
+    opts?: { tools?: OllamaToolDef[] },
   ): Promise<GenerationResult> {
     if (!this.loaded && !(await this.verify())) {
       throw new FoundationError(this.loadError ?? "MODEL_NOT_LOADED");
@@ -228,32 +229,53 @@ export class OllamaModel implements ModelAdapter {
     }
 
     const formattedMessages = messages.map((m) => {
+      const msgOut: Record<string, unknown> = {
+        role: m.role,
+        content: m.content,
+      };
       if (m.images && m.images.length > 0) {
         const cleanImages = m.images
           .map((img) => img.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "").trim())
           .filter(Boolean);
-        return cleanImages.length > 0 ? { role: m.role, content: m.content, images: cleanImages } : { role: m.role, content: m.content };
+        if (cleanImages.length > 0) {
+          msgOut.images = cleanImages;
+        }
       }
-      return { role: m.role, content: m.content };
+      if (m.tool_calls && m.tool_calls.length > 0) {
+        msgOut.tool_calls = m.tool_calls;
+      }
+      if (m.tool_name) {
+        msgOut.tool_name = m.tool_name;
+      }
+      return msgOut;
     });
 
     const hasImages = formattedMessages.some(
       (m) => "images" in m && Array.isArray(m.images) && m.images.length > 0,
     );
-    if (hasImages) {
-      const caps = await getModelCapabilities(this.modelName);
-      if (caps.length > 0 && !caps.includes("vision")) {
-        throw new FoundationError("VISION_NOT_SUPPORTED_BY_MODEL");
-      }
+    const wantsTools =
+      (purpose === "answer" || purpose === "expanded_prompt") &&
+      Array.isArray(opts?.tools) &&
+      opts.tools.length > 0;
+
+    let caps: string[] = [];
+    if (hasImages || wantsTools) {
+      caps = await getModelCapabilities(this.modelName);
+    }
+    if (hasImages && caps.length > 0 && !caps.includes("vision")) {
+      throw new FoundationError("VISION_NOT_SUPPORTED_BY_MODEL");
     }
 
-    const body = {
+    const body: Record<string, unknown> = {
       model: this.modelName,
       messages: formattedMessages,
       stream: false,
       think: false,
       options,
     };
+    if (wantsTools && (caps.length === 0 || caps.includes("tools"))) {
+      body.tools = opts!.tools;
+    }
 
     const data = await ollamaRequest("POST", "/api/chat", body, 300_000);
     const elapsedMs = performance.now() - start;
@@ -263,7 +285,32 @@ export class OllamaModel implements ModelAdapter {
     const msgObj = (data.message && typeof data.message === "object" ? data.message : {}) as Record<string, unknown>;
     const rawContent = String(msgObj.content ?? "");
     const text = rawContent.replace(THINK_BLOCK_RE, "").trim();
-    if (!text) {
+
+    const parsedToolCalls: OllamaToolCall[] = [];
+    if (Array.isArray(msgObj.tool_calls)) {
+      for (const tc of msgObj.tool_calls) {
+        if (!tc || typeof tc !== "object") continue;
+        const fn = (tc as Record<string, unknown>).function;
+        if (!fn || typeof fn !== "object") continue;
+        const fnRec = fn as Record<string, unknown>;
+        const name = String(fnRec.name ?? "").trim();
+        if (!name) continue;
+        let args: Record<string, unknown> = {};
+        if (fnRec.arguments && typeof fnRec.arguments === "object" && !Array.isArray(fnRec.arguments)) {
+          args = fnRec.arguments as Record<string, unknown>;
+        } else if (typeof fnRec.arguments === "string") {
+          try {
+            const p = JSON.parse(fnRec.arguments);
+            if (p && typeof p === "object" && !Array.isArray(p)) args = p as Record<string, unknown>;
+          } catch {
+            args = {};
+          }
+        }
+        parsedToolCalls.push({ function: { name, arguments: args } });
+      }
+    }
+
+    if (!text && parsedToolCalls.length === 0) {
       throw new FoundationError("INVALID_MODEL_OUTPUT");
     }
 
@@ -309,7 +356,11 @@ export class OllamaModel implements ModelAdapter {
       blocked_network_attempts: blockedDelta,
     };
 
-    return { text, metrics };
+    return {
+      text,
+      metrics,
+      ...(parsedToolCalls.length > 0 ? { tool_calls: parsedToolCalls } : {}),
+    };
   }
 
   public close(): void {

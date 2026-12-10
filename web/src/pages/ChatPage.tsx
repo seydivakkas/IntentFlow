@@ -730,11 +730,17 @@ export const ChatPage: React.FC = () => {
                         </div>
                       </div>
                       <div className="if-msg-body">{msg.content}</div>
-                      {isLastAssistant && (lat !== null || tps !== null) && (
+                      {isLastAssistant && (lat !== null || tps !== null || Array.isArray(latestRunMeta?.tool_trace)) && (
                         <div className="if-muted mono" style={{ fontSize: "0.75rem", marginTop: 8 }}>
                           {[
                             lat !== null ? `${(lat / 1000).toFixed(1)} sn` : null,
                             tps !== null ? `${tps.toFixed(1)} token/sn` : null,
+                            Array.isArray(latestRunMeta?.tool_trace) && latestRunMeta.tool_trace.length > 0
+                              ? `Araçlar: ${(latestRunMeta.tool_trace as Array<{ name?: string }>)
+                                  .map((t) => t.name)
+                                  .filter(Boolean)
+                                  .join(", ")}`
+                              : null,
                           ]
                             .filter(Boolean)
                             .join(" · ")}

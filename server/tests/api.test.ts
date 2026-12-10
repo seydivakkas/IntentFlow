@@ -497,4 +497,86 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       await app.close();
     }
   });
+
+  it("executes bounded local tool calling loop (ADR 0008) and persists tool_trace", async () => {
+    const ws = createTempWorkspace();
+    cleanupDirs.push(ws.dir);
+    const baseStub = makeStubModel(ws.configPath);
+    let sawToolResult = false;
+    const toolStub: ModelAdapter = {
+      ...baseStub,
+      async generate(messages, purpose = "answer", opts) {
+        if (purpose === "answer" && opts?.tools && !messages.some((m) => m.role === "tool")) {
+          return {
+            text: "",
+            tool_calls: [{ function: { name: "evaluate_expression", arguments: { expression: "(10 + 5) * 4" } } }],
+            metrics: {
+              provider: "ollama",
+              model: "stub-tools",
+              prompt_tokens: 12,
+              completion_tokens: 6,
+              total_tokens: 18,
+              latency_ms: 5,
+              tokens_per_second_end_to_end: 100,
+              finish_reason: "tool_calls",
+            },
+          };
+        }
+        const toolMsg = messages.find((m) => m.role === "tool");
+        if (purpose === "answer" && toolMsg) {
+          sawToolResult = toolMsg.content.includes("60");
+          return {
+            text: "Hesaplama aracı doğrulandı: (10 + 5) * 4 = 60.",
+            metrics: {
+              provider: "ollama",
+              model: "stub-tools",
+              prompt_tokens: 20,
+              completion_tokens: 10,
+              total_tokens: 30,
+              latency_ms: 8,
+              tokens_per_second_end_to_end: 100,
+              finish_reason: "stop",
+            },
+          };
+        }
+        return baseStub.generate(messages, purpose, opts);
+      },
+    };
+
+    const { app } = await createApp({
+      configPath: ws.configPath,
+      port: PORT,
+      modelOverride: toolStub,
+      skipAutoModel: true,
+      skipOfflineGuard: true,
+    });
+    try {
+      const created = await app.inject({
+        method: "POST",
+        url: "/v1/conversations",
+        headers: localHeaders,
+        payload: { consent: false },
+      });
+      const cid = created.json().id as string;
+
+      const turn = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/messages`,
+        headers: localHeaders,
+        payload: {
+          query: "Sadece Türkçe anlat: (10 + 5) * 4 işlemini hesapla",
+          request_key: crypto.randomUUID().replace(/-/g, ""),
+        },
+      });
+      expect(turn.statusCode).toBe(200);
+      const body = turn.json();
+      expect(sawToolResult).toBe(true);
+      expect(body.messages[1].content).toContain("60");
+      const answerRun = body.model_runs.find((r: { stage: string }) => r.stage === "answer");
+      expect(answerRun?.metadata?.tool_trace).toHaveLength(1);
+      expect(answerRun?.metadata?.tool_trace?.[0]?.name).toBe("evaluate_expression");
+    } finally {
+      await app.close();
+    }
+  });
 });

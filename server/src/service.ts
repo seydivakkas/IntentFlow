@@ -52,7 +52,8 @@ import {
 import { Database, nowIso, uid, type ConversationRow } from "./db.js";
 import { listLocalGgufFiles, LocalGgufModel } from "./llm/gguf.js";
 import { listOllamaModels, OllamaModel } from "./llm/ollama.js";
-import type { ChatMessage, GenerationResult, ModelAdapter } from "./llm/types.js";
+import type { ChatMessage, GenerationResult, ModelAdapter, ToolTraceEntry } from "./llm/types.js";
+import { executeLocalTool, LOCAL_TOOLS } from "./acpqe/localTools.js";
 import { blockedAttempts } from "./offline.js";
 
 class AsyncMutex {
@@ -641,13 +642,77 @@ export class Service {
       const userId = uid();
       const assistantId = uid();
 
-      // Phase 2: Generate primary answer (outside SQLite write lock so reads remain fast)
+      // Phase 2: Generate primary answer with optional bounded local tool calling (ADR 0008)
       let answerResult: GenerationResult;
       try {
+        const purpose = prep.expanded ? "expanded_prompt" : "answer";
+        const useTools = this.runtimeCfg.tools_enabled !== false;
+        const convoMessages: ChatMessage[] = [...prep.promptMessages];
         answerResult = await this.model.generate(
-          prep.promptMessages,
-          prep.expanded ? "expanded_prompt" : "answer",
+          convoMessages,
+          purpose,
+          useTools ? { tools: LOCAL_TOOLS } : undefined,
         );
+
+        const toolTrace: ToolTraceEntry[] = [];
+        let totalPromptTok = Number(answerResult.metrics.prompt_tokens ?? 0);
+        let totalCompTok = Number(answerResult.metrics.completion_tokens ?? 0);
+        let totalLatencyMs = Number(answerResult.metrics.latency_ms ?? 0);
+
+        const MAX_TOOL_ROUNDS = 2;
+        let round = 0;
+        while (useTools && answerResult.tool_calls && answerResult.tool_calls.length > 0 && round < MAX_TOOL_ROUNDS) {
+          round += 1;
+          const calls = answerResult.tool_calls.slice(0, 4);
+          convoMessages.push({
+            role: "assistant",
+            content: answerResult.text || "",
+            tool_calls: calls,
+          });
+          for (const tc of calls) {
+            const result = executeLocalTool(tc.function.name, tc.function.arguments, {
+              getContextAnalysis: () => this.contextAnalysis(cid),
+              getRuntimeStats: () => this.runtimeStats(),
+              getHistoryRows: () =>
+                this.db.transaction((c) => this.db.history(c, cid, 40)),
+            });
+            toolTrace.push({
+              name: tc.function.name,
+              arguments: tc.function.arguments,
+              result,
+            });
+            convoMessages.push({
+              role: "tool",
+              tool_name: tc.function.name,
+              content: JSON.stringify(result),
+            });
+          }
+          answerResult = await this.model.generate(
+            convoMessages,
+            purpose,
+            round < MAX_TOOL_ROUNDS ? { tools: LOCAL_TOOLS } : undefined,
+          );
+          totalPromptTok += Number(answerResult.metrics.prompt_tokens ?? 0);
+          totalCompTok += Number(answerResult.metrics.completion_tokens ?? 0);
+          totalLatencyMs += Number(answerResult.metrics.latency_ms ?? 0);
+        }
+
+        if (toolTrace.length > 0) {
+          if (!answerResult.text) {
+            throw new PipelineError("INVALID_MODEL_OUTPUT");
+          }
+          answerResult = {
+            ...answerResult,
+            metrics: {
+              ...answerResult.metrics,
+              prompt_tokens: totalPromptTok,
+              completion_tokens: totalCompTok,
+              total_tokens: totalPromptTok + totalCompTok,
+              latency_ms: Number(totalLatencyMs.toFixed(3)),
+              tool_trace: toolTrace,
+            },
+          };
+        }
       } catch (err) {
         if (err instanceof FoundationError || err instanceof PipelineError) {
           throw new PipelineError(err.message);

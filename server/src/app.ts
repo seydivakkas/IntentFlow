@@ -108,6 +108,7 @@ const ConfigPatchSchema = z
     lock_code: z.boolean().nullable().optional(),
     lock_pinned: z.boolean().nullable().optional(),
     budget_mode: z.string().nullable().optional(),
+    tools_enabled: z.boolean().nullable().optional(),
   })
   .strict();
 

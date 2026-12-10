@@ -51,6 +51,7 @@ interface DraftState {
   lock_code: boolean;
   lock_pinned: boolean;
   budget_mode: BudgetMode;
+  tools_enabled: boolean;
   min_observations: number;
   smoothing: number;
   w_rel: number;
@@ -114,6 +115,7 @@ export const SettingsPage: React.FC = () => {
       lock_code: config.lock_code,
       lock_pinned: config.lock_pinned,
       budget_mode: config.budget_mode,
+      tools_enabled: config.tools_enabled !== false,
       min_observations: config.min_observations,
       smoothing: config.smoothing,
       w_rel: Math.round(config.ranking_weights.relevance),
@@ -153,6 +155,7 @@ export const SettingsPage: React.FC = () => {
       lock_code: draft.lock_code,
       lock_pinned: draft.lock_pinned,
       budget_mode: draft.budget_mode,
+      tools_enabled: draft.tools_enabled,
       min_observations: draft.min_observations,
       smoothing: draft.smoothing,
       ranking_weights: {
@@ -189,6 +192,7 @@ export const SettingsPage: React.FC = () => {
       lock_code: config.lock_code,
       lock_pinned: config.lock_pinned,
       budget_mode: config.budget_mode,
+      tools_enabled: config.tools_enabled !== false,
       min_observations: config.min_observations,
       smoothing: config.smoothing,
       ranking_weights: {
@@ -413,6 +417,22 @@ export const SettingsPage: React.FC = () => {
                 </>
               )}
             </div>
+          </div>
+          <div className="if-between" style={{ marginTop: 8, paddingTop: 10, borderTop: "1px solid var(--if-border)" }}>
+            <div>
+              <strong>Yerel Araç Çağırma (Function Calling · ADR 0008)</strong>
+              <div className="if-muted" style={{ fontSize: 12 }}>
+                Modelin yanıt üretirken salt okunur yerel bağlam, metrik, geçmiş arama ve matematik araçlarını çağırmasına izin verir.
+              </div>
+            </div>
+            <Switch.Root
+              className="if-switch"
+              aria-label="Yerel araç çağırmayı aç veya kapat"
+              checked={draft.tools_enabled}
+              onCheckedChange={(checked) => update("tools_enabled", checked)}
+            >
+              <Switch.Thumb className="if-switch-thumb" />
+            </Switch.Root>
           </div>
         </div>
         </Tabs.Content>

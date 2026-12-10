@@ -202,6 +202,7 @@ export function buildDefaultRuntimeConfig(base: BaseSettings): RuntimeConfigData
     lock_code: true,
     lock_pinned: true,
     budget_mode: "auto_shift",
+    tools_enabled: true,
   };
 }
 
@@ -239,6 +240,7 @@ const ALLOWED_PATCH_KEYS = new Set([
   "lock_code",
   "lock_pinned",
   "budget_mode",
+  "tools_enabled",
 ]);
 
 export function mergeValidatedConfig(
@@ -311,6 +313,10 @@ export function mergeValidatedConfig(
     throw new PipelineError("INVALID_TOKEN_BUDGET");
   }
 
+  if (merged.tools_enabled !== undefined && typeof merged.tools_enabled !== "boolean") {
+    throw new PipelineError("INVALID_CONFIG");
+  }
+  merged.tools_enabled = merged.tools_enabled ?? true;
   const ngl = merged.N_GPU_LAYERS;
   if (typeof ngl !== "number" || !Number.isInteger(ngl) || ngl < -1 || ngl > 256) {
     throw new PipelineError("INVALID_GPU_LAYERS");
