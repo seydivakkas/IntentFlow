@@ -299,7 +299,7 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
       if (!code || !/^[A-Z0-9_]+$/.test(code)) {
         code = "LOCAL_PIPELINE_ERROR";
       }
-      const status = code === "SESSION_QUEUE_FULL" || code === "INFERENCE_QUEUE_FULL" ? 503 : code.endsWith("NOT_FOUND")
+      const status = ["SESSION_QUEUE_FULL","INFERENCE_QUEUE_FULL","SERVER_SHUTTING_DOWN","OLLAMA_UNAVAILABLE"].includes(code) ? 503 : code==="INFERENCE_TIMEOUT" ? 504 : code.endsWith("NOT_FOUND")
         ? 404
         : code === "STALE_SUGGESTION" || code === "IDEMPOTENCY_KEY_CONFLICT" || code === "FEEDBACK_ALREADY_RECORDED"
           ? 409
@@ -332,6 +332,12 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
   app.get("/v1/models", async () => service.listLocalModels());
   app.get("/v1/runtime/performance", async () => service.runtimePerformance());
 
+  app.get<{Params:{cid:string;key:string}}>("/v1/conversations/:cid/inference/:key",async req=>{
+    if(!HEX32.test(req.params.cid)||!HEX32.test(req.params.key))throw new PipelineError("INVALID_INFERENCE_KEY");return service.inferenceStatus(req.params.cid,req.params.key);
+  });
+  app.post<{Params:{cid:string;key:string}}>("/v1/conversations/:cid/inference/:key/cancel",async req=>{
+    if(!HEX32.test(req.params.cid)||!HEX32.test(req.params.key))throw new PipelineError("INVALID_INFERENCE_KEY");return service.cancelInference(req.params.cid,req.params.key);
+  });
   app.get("/v1/config", async () => service.getConfig());
 
   app.put("/v1/config", async (req) => {
@@ -397,14 +403,14 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
 
   app.post("/v1/images/generate", async (req) => {
     const body = parseBody(ImageGenSchema, req.body);
-    return service.runAuxiliary(() => generateOllamaImage(body.prompt));
+    return service.runAuxiliary(signal => generateOllamaImage(body.prompt,signal));
   });
 
   app.get("/v1/speech/status", async () => getLocalSpeechStatus());
 
   app.post("/v1/speech/transcribe", async (req) => {
     const body = parseBody(SpeechTranscribeSchema, req.body);
-    return service.runAuxiliary(() => transcribeLocalAudio(body.audio_base64));
+    return service.runAuxiliary(signal => transcribeLocalAudio(body.audio_base64,signal));
   });
 
   app.post<{ Params: { cid: string; sid: string } }>(
@@ -489,9 +495,8 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
     });
   }
 
-  app.addHook("onClose", async () => {
-    service.close();
-  });
+  app.addHook("preClose", async () => {service.beginShutdown();});
+  app.addHook("onClose", async () => {await service.shutdown();});
 
   return { app, service, port };
 }

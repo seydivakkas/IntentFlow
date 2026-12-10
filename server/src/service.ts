@@ -57,6 +57,9 @@ import { listOllamaModels, OllamaModel, runningOllamaModels } from "./llm/ollama
 import { activeProfile, estimatedTextTokens, performanceGroups, PROFILES } from "./llm/performanceProfiles.js";
 import { sampleNvidia } from "./llm/runtimeTelemetry.js";
 import { SessionScheduler, InferenceQueue } from "./llm/inferenceQueue.js";
+import { TurnLifecycle, checkAbort, terminalState, abortCode } from "./llm/inferenceLifecycle.js";
+import { heuristicIntent } from "./acpqe/intentPrediction.js";
+import type { InferenceStatus } from "../../shared/types.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "./llm/types.js";
 import { blockedAttempts } from "./offline.js";
 
@@ -71,19 +74,51 @@ export class Service {
   public configId: string;
   private readonly sessions = new SessionScheduler(8, 32);
   private readonly inference = new InferenceQueue(8);
-
-  private generateQueued(messages: ChatMessage[], purpose: "answer" | "suggestions" | "expanded_prompt", onSnapshot?: (text: string) => void): Promise<GenerationResult> {
-    return this.inference.run(async wait => {
-      const result = purpose !== "suggestions" && onSnapshot && this.model.generateStreaming
-        ? await this.model.generateStreaming(messages, purpose, onSnapshot)
-        : await this.model.generate(messages, purpose);
-      result.metrics.inference_queue_wait_ms = Number(wait.toFixed(3));
-      return result;
+  private readonly lifecycles = new Map<string,TurnLifecycle>();
+  private readonly shutdownController = new AbortController();
+  private closing=false;
+  private key(cid:string,key:string):string{return JSON.stringify([cid,key]);}
+  private pruneLifecycles():void{for(const [id,job] of this.lifecycles){if(this.lifecycles.size<=128)break;if(job.terminal)this.lifecycles.delete(id);}}
+  public inferenceStatus(cid:string,key:string):InferenceStatus {
+    const job=this.lifecycles.get(this.key(cid,key));
+    return this.db.transaction(c=>{
+      this.db.conversation(c,cid);
+      const row=c.prepare("SELECT id,status,error_code FROM turns WHERE conversation_id=? AND request_key=?").get(cid,key) as {id:string;status:string;error_code:string|null}|undefined;
+      if(job){return {...job.status,...(job.terminal&&row?{result:this.buildTurnResponse(c,row.id)}:{})};}
+      if(!row)throw new PipelineError("INFERENCE_NOT_FOUND");
+      return {conversation_id:cid,request_key:key,state:row.status==="processing"?"interrupted":row.status==="complete"?"completed":terminalState(row.error_code??"LOCAL_PIPELINE_ERROR"),answer_committed:true,turn_id:row.id,error_code:row.error_code,cancel_requested:false,updated_at:nowIso(),result:this.buildTurnResponse(c,row.id)};
     });
   }
+  public cancelInference(cid:string,key:string):InferenceStatus {
+    const job=this.lifecycles.get(this.key(cid,key));
+    if(job)job.cancel();
+    return this.inferenceStatus(cid,key);
+  }
+  public beginShutdown():void {
+    if(this.closing)return;this.closing=true;
+    this.shutdownController.abort(new PipelineError("SERVER_SHUTTING_DOWN"));
+    for(const job of this.lifecycles.values())job.cancel("SERVER_SHUTTING_DOWN");
+    this.sessions.stop();this.inference.stop();
+  }
+  public async shutdown():Promise<void>{this.beginShutdown();await this.sessions.idle();this.close();}
 
-  public runAuxiliary<T>(fn: () => Promise<T>): Promise<T> {
-    return this.sessions.runSession("aux:" + uid(), () => this.inference.run(fn));
+  private generateQueued(messages: ChatMessage[], purpose: "answer" | "suggestions" | "expanded_prompt", onSnapshot?: (text: string) => void, job?:TurnLifecycle): Promise<GenerationResult> {
+    const signal=job?.signal??this.shutdownController.signal;
+    checkAbort(signal);job?.transition("waiting_model");
+    return this.inference.run(async wait => {
+      checkAbort(signal);job?.transition(purpose==="suggestions"?"generating_suggestions":"generating_answer");
+      const result = purpose !== "suggestions" && onSnapshot && this.model.generateStreaming
+        ? await this.model.generateStreaming(messages, purpose, onSnapshot, signal)
+        : await this.model.generate(messages, purpose, signal);
+      checkAbort(signal);
+      result.metrics.inference_queue_wait_ms = Number(wait.toFixed(3));
+      return result;
+    },signal);
+  }
+
+  public runAuxiliary<T>(fn: (signal:AbortSignal) => Promise<T>): Promise<T> {
+    const signal=this.shutdownController.signal;
+    return this.sessions.runSession("aux:" + uid(), () => this.inference.run(()=>fn(signal),signal),signal);
   }
 
   constructor(db: Database, model: ModelAdapter, baseSettings: BaseSettings, root?: string) {
@@ -120,6 +155,9 @@ export class Service {
           canonicalJson(this.runtimeCfg),
         );
 
+        // A single Studio process owns this DB; recover a previously committed answer.
+        const interrupted=c.prepare("SELECT id FROM turns WHERE status='processing'").all() as {id:string}[];
+        for(const row of interrupted){c.prepare("UPDATE turns SET status='suggestions_failed',error_code='INFERENCE_INTERRUPTED' WHERE id=?").run(row.id);this.db.audit(c,row.id,"turn_recovered",{error_code:"INFERENCE_INTERRUPTED"});}
         for (const [version, value] of REGISTRY) {
           const body = typeof value === "string" ? value : canonicalJson(value);
           const expectedHash = digest(body);
@@ -597,11 +635,24 @@ export class Service {
       throw new PipelineError("INVALID_USER_MESSAGE");
     }
 
-    const requestHash = digest(
-      canonicalJson({ query: opts.query ?? null, suggestion_id: opts.suggestionId ?? null }),
-    );
+    const requestHash = digest(canonicalJson({ query:opts.query??null,suggestion_id:opts.suggestionId??null,...(opts.images?.length?{images_hash:digest(canonicalJson(opts.images))}:{}) }));
+    if(this.closing)throw new PipelineError("SERVER_SHUTTING_DOWN");
+    const id=this.key(cid,requestKey);
+    const previous=this.lifecycles.get(id);
+    if(previous){if(previous.hash!==requestHash)throw new PipelineError("IDEMPOTENCY_KEY_CONFLICT");if(previous.promise)return previous.promise;}
+    const job=new TurnLifecycle(cid,requestKey,requestHash);
+    this.lifecycles.set(id,job);this.pruneLifecycles();
+    job.promise=this.runTurn(cid,requestKey,opts,requestHash,job,observer,notify).then(turn=>{
+      job.restore(turn.turn_id);
+      const code=turn.error_code;
+      job.finish(code?terminalState(code):"completed",code);return turn;
+    }).catch(err=>{const code=job.signal.aborted?abortCode(job.signal):err instanceof Error?err.message:"LOCAL_PIPELINE_ERROR";job.finish(terminalState(code),code);throw new PipelineError(code);});
+    return job.promise;
+  }
 
+  private async runTurn(cid:string,requestKey:string,opts:{query?:string;suggestionId?:string;images?:string[]},requestHash:string,job:TurnLifecycle,observer:{onSnapshot:(text:string)=>void;onAnswerReady:(text:string)=>void}|undefined,notify:(fn:((text:string)=>void)|undefined,text:string)=>void):Promise<TurnResponse>{
     return this.sessions.runSession("conversation:" + cid, async () => {
+      checkAbort(job.signal);job.transition("preparing");
       // Phase 1: Validate idempotency, prepare prompt & context
       const prep = this.db.transaction((c) => {
         const convo = this.db.conversation(c, cid);
@@ -679,7 +730,7 @@ export class Service {
       let answerResult: GenerationResult;
       try {
         const purpose = prep.expanded ? "expanded_prompt" : "answer";
-        answerResult = await this.generateQueued(prep.promptMessages, purpose, observer ? (text) => notify(observer.onSnapshot, text) : undefined);
+        answerResult = await this.generateQueued(prep.promptMessages, purpose, observer ? (text) => notify(observer.onSnapshot, text) : undefined, job);
       } catch (err) {
         if (err instanceof FoundationError || err instanceof PipelineError) {
           throw new PipelineError(err.message);
@@ -687,6 +738,7 @@ export class Service {
         throw new PipelineError("LOCAL_MODEL_ERROR");
       }
 
+      checkAbort(job.signal);
       // Phase 3: Commit turn, user message, optional expanded prompt + click, assistant message, and answer run
       const historyAfterAnswer = this.db.transaction(
         (c) => {
@@ -741,6 +793,7 @@ export class Service {
       );
 
       // Answer is durable before notifying the client; suggestions follow separately.
+      job.commit(tid);
       notify(observer?.onAnswerReady, answerResult.text);
 
       // Phase 4: M01 -> shared M02/M03 inference -> M04
@@ -749,7 +802,7 @@ export class Service {
 
       const runStage: StageRunner = async (stage, rows, purpose) => {
         try {
-          const result = await this.generateQueued(rows, purpose);
+          const result = await this.generateQueued(rows, purpose, undefined, job);
           stageRuns.push({ stage, result });
           return result;
         } catch (err) {
@@ -768,12 +821,14 @@ export class Service {
       let failureCode: string | null = null;
 
       try {
+        checkAbort(job.signal);
         snap = buildContext(historyAfterAnswer.rows, this.model, this.runtimeCfg, historyAfterAnswer.stats, {
           pinnedMessageIds: prep.pinnedIds,
           intent: prep.priorIntent,
         });
         const targetCount = Math.max(1, Math.min(5, this.runtimeCfg.NUM_SUGGESTIONS));
         const followUp = await generateFollowUp(snap, this.model, this.runtimeCfg, runStage, targetCount);
+        checkAbort(job.signal);
         intent = followUp.intent;
         const proposals = followUp.proposals;
         ranked = rankSuggestions(proposals, snap, intent, historyAfterAnswer.stats, {
@@ -787,7 +842,7 @@ export class Service {
       }
 
       // Phase 5: Persist analysis traces + candidates/ranking atomically
-      return this.db.transaction(
+      try { return this.db.transaction(
         (c) => {
           for (const errRec of stageErrors) {
             this.db.audit(c, tid, "analysis_model_error", errRec);
@@ -862,8 +917,11 @@ export class Service {
           return this.buildTurnResponse(c, tid);
         },
         { write: true },
-      );
-    });
+      ); } catch(err) {
+        // Already committed answer is not rolled back with analysis.
+        return this.db.transaction(c=>{c.prepare("UPDATE turns SET status='suggestions_failed',error_code=? WHERE id=? AND status='processing'").run("ANALYSIS_PERSIST_FAILED",tid);return this.buildTurnResponse(c,tid);},{write:true,enforceBudget:false});
+      }
+    },job.signal);
   }
 
   public previewSuggestion(cid: string, sid: string): PreviewResponse {
@@ -920,13 +978,26 @@ export class Service {
           const effectiveConfigId = computeConfigHash(cfg);
           c.prepare("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)").run(effectiveConfigId, effectiveConfigId, canonicalJson(cfg));
           const targetCount = Math.max(1, Math.min(5, cfg.NUM_SUGGESTIONS));
-          const snapRow = c.prepare("SELECT id, payload FROM context_snapshots WHERE turn_id=?").get(tid) as
+          let snapRow = c.prepare("SELECT id, payload FROM context_snapshots WHERE turn_id=?").get(tid) as
             | { id: string; payload: string }
             | undefined;
+          if (!snapRow && latest.status==="suggestions_failed") {
+            const assistant=c.prepare("SELECT id FROM messages WHERE turn_id=? AND role='assistant'").get(tid) as {id:string}|undefined;
+            if(!assistant)throw new PipelineError("SNAPSHOT_NOT_FOUND");
+            const snap=buildContext(this.db.history(c,cid,100),this.model,cfg,this.behaviorStats(c,cid,convo),{pinnedMessageIds:this.pinnedMessageIds(c,cid),intent:this.latestIntent(c,cid)});
+            snapRow={id:uid(),payload:canonicalJson(snap)};
+            c.prepare("INSERT INTO context_snapshots VALUES(?,?,?,?,?,?,?)").run(snapRow.id,tid,assistant.id,snap.schema_version,snapRow.payload,snap.input_hash,snap.token_count);
+          }
           if (!snapRow) throw new PipelineError("SNAPSHOT_NOT_FOUND");
-          const predRow = c.prepare("SELECT id, payload FROM intent_predictions WHERE snapshot_id=?").get(snapRow.id) as
+          let predRow = c.prepare("SELECT id, payload FROM intent_predictions WHERE snapshot_id=?").get(snapRow.id) as
             | { id: string; payload: string }
             | undefined;
+          if(!predRow&&latest.status==="suggestions_failed"){
+            const intent=heuristicIntent(JSON.parse(snapRow.payload) as ContextSnapshot);
+            predRow={id:uid(),payload:canonicalJson(intent)};
+            c.prepare("INSERT INTO intent_predictions VALUES(?,?,?,?)").run(predRow.id,snapRow.id,intent.schema_version,predRow.payload);
+            this.db.audit(c,tid,"suggestion_recovery_prepared",{intent_source:intent.source});
+          }
           if (!predRow) throw new PipelineError("PREDICTION_NOT_FOUND");
 
           const existingRows = c
