@@ -50,5 +50,5 @@ export function performanceGroups(rows: {config_id:string; stage:string; metadat
       const value = m[field]; if (typeof value === "number" && Number.isFinite(value) && value >= 0) values.push(value);
     }
   }
-  return Array.from(grouped.values()).map(g=>({...g,latency:summarize(g.latency),ttft:summarize(g.ttft),decode:summarize(g.decode)}));
+  return Array.from(grouped.values()).map(g=>({config_id:g.config_id,provider:g.provider,model:g.model,stage:g.stage,calls:g.calls,latency:summarize(g.latency),ttft:summarize(g.ttft),decode:summarize(g.decode)}));
 }

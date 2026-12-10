@@ -478,6 +478,7 @@ export class Service {
       if (evictPair >= 0) {
         history.splice(evictPair, 2);
       } else {
+        if (this.model instanceof OllamaModel && activeProfile(this.runtimeCfg) !== "custom") throw new PipelineError("PROMPT_TOKEN_LIMIT");
         history.splice(0, 2);
       }
     }

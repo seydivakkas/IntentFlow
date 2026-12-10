@@ -13,3 +13,11 @@ Install or import local Qwen3.5-2B/4B using an approved offline preparation proc
 
 ## Verification
 Fixture tests cover profiles, validation, estimates, null data and group separation. CI and real device acceptance pending. Do not merge solely based on source changes. No automatic merge.
+
+## Opt-in paired benchmark CLI
+
+Use a disposable Studio database and close other clients. The script requires a JSON array of at least 30 distinct questions and exact installed model tags. It changes the local configuration, creates consent=false conversations (retained locally), records native metrics and observed memory, then restores original config in finally; it cannot restore transient GPU residency. Run only with explicit --confirm-local-writes. No external API or downloads. First sequence turn excluded from the summary but not guaranteed cold; failures retained. Use identical quantization and independently evaluate suggestion relevance. Example:
+
+`python scripts/studio_model_benchmark.py --model-2b qwen3.5:2b --model-4b qwen3.5:4b --queries local_queries.json --profile balanced --output local_data/model_benchmark.json --confirm-local-writes`
+
+The tags above are examples, not verified installed models. Script uses localhost port 8000. No real device benchmark has run. Note: the output allowance is bounded by preset caps; under valid preset inequalities the full reserved cap is normally available. Dynamic behavior is history selection and rejection of oversized protected input, not a new content-based response-length estimator.

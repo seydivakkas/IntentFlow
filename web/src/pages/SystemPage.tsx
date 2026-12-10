@@ -46,7 +46,7 @@ export const SystemPage: React.FC = () => {
         <div className="if-tile">
           <div className="if-tile-label">Backend</div>
           <div className="if-tile-val">{apiOk ? backendMode(config) : "-"}</div>
-          <div className="if-tile-sub">Aktif yapılandırma</div>
+          <div className="if-tile-sub">İstenen yapılandırma (yerleşim değil)</div>
         </div>
         <div className="if-tile">
           <div className="if-tile-label">Context</div>
