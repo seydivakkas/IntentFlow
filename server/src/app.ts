@@ -330,6 +330,7 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
   });
 
   app.get("/v1/models", async () => service.listLocalModels());
+  app.get("/v1/runtime/performance", async () => service.runtimePerformance());
 
   app.get("/v1/config", async () => service.getConfig());
 

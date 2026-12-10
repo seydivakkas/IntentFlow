@@ -441,3 +441,24 @@ export interface ApiErrorBody {
   correlation_id: string;
   timestamp: string;
 }
+
+/** Studio runtime observations, distinct from requested config. */
+export type PerformanceProfileId = "fast" | "balanced" | "quality";
+export type PerformancePatch = Pick<RuntimeConfigData, "N_GPU_LAYERS" | "N_CTX" | "MAX_CONTEXT_TOKENS" | "MAX_RESPONSE_TOKENS" | "MAX_PROMPT_TOKENS" | "MAX_SUGGESTION_TOKENS">;
+export interface RuntimeProfile { id: PerformanceProfileId; patch: PerformancePatch }
+export interface RunningModelObservation { name: string; size_bytes: number | null; vram_bytes: number | null; gpu_memory_pct: number | null; context_length: number | null }
+export interface GpuObservation { name: string; total_mib: number; used_mib: number; free_mib: number }
+export interface SampleSummary { n: number; median: number | null; p95: number | null }
+export interface PerformanceGroup { config_id: string; provider: string; model: string; stage: string; calls: number; latency: SampleSummary; ttft: SampleSummary; decode: SampleSummary }
+export interface RuntimePerformanceResponse {
+  sampled_at: string;
+  ollama_available: boolean;
+  running: RunningModelObservation[];
+  gpus: GpuObservation[] | null;
+  profiles: RuntimeProfile[];
+  active_profile: PerformanceProfileId | "custom";
+  active_config_id: string;
+  configured_vram_mib: number;
+  groups: PerformanceGroup[];
+  recorded_call_limit: number;
+}

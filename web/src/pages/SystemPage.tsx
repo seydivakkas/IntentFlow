@@ -1,4 +1,5 @@
 import React from "react";
+import { RuntimePerformancePanel } from "../components/RuntimePerformancePanel";
 import { useStudio } from "../context/StudioContext";
 import { backendMode, dash, formatBytes, mib, modelDisplayName } from "../lib/format";
 
@@ -8,7 +9,7 @@ export const SystemPage: React.FC = () => {
   const loadMetrics = runtime?.load_metrics;
 
   const ngl = config?.N_GPU_LAYERS;
-  const gpuLabel = ngl === undefined || ngl === null ? "-" : ngl === -1 ? "Tümü (-1)" : String(ngl);
+  const gpuLabel = ngl === undefined || ngl === null ? "-" : ngl === -1 ? "Otomatik (-1)" : String(ngl);
   const mName = apiOk ? modelDisplayName(config, health) : "-";
 
   let llmStatus = "-";
@@ -40,11 +41,12 @@ export const SystemPage: React.FC = () => {
 
   return (
     <div className="if-stack">
+      <RuntimePerformancePanel />
       <div className="if-tiles">
         <div className="if-tile">
           <div className="if-tile-label">Backend</div>
           <div className="if-tile-val">{apiOk ? backendMode(config) : "-"}</div>
-          <div className="if-tile-sub">Aktif yapılandırma</div>
+          <div className="if-tile-sub">İstenen yapılandırma (yerleşim değil)</div>
         </div>
         <div className="if-tile">
           <div className="if-tile-label">Context</div>
