@@ -23,6 +23,7 @@ import {
   type RankedSuggestionCard,
   type RuntimeConfigData,
   type RuntimeStats,
+  type RuntimePerformanceResponse,
   type TurnResponse,
 } from "../../shared/types.js";
 import { normalizeWeights, rankSuggestions } from "./acpqe/adaptiveRanking.js";
@@ -52,7 +53,9 @@ import {
 } from "./config.js";
 import { Database, nowIso, uid, type ConversationRow } from "./db.js";
 import { listLocalGgufFiles, LocalGgufModel } from "./llm/gguf.js";
-import { listOllamaModels, OllamaModel } from "./llm/ollama.js";
+import { listOllamaModels, OllamaModel, runningOllamaModels } from "./llm/ollama.js";
+import { activeProfile, estimatedTextTokens, performanceGroups, PROFILES } from "./llm/performanceProfiles.js";
+import { sampleNvidia } from "./llm/runtimeTelemetry.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "./llm/types.js";
 import { blockedAttempts } from "./offline.js";
 
@@ -478,11 +481,20 @@ export class Service {
         history.splice(0, 2);
       }
     }
-    return [
+    const build = (): ChatMessage[] => [
       { role: "system", content: ANSWER[1] },
       ...history.map((r) => ({ role: r.role, content: r.content })),
       images && images.length > 0 ? { role: "user", content: query, images } : { role: "user", content: query },
     ];
+    // Only explicit performance presets on actual Ollama text turns. Never truncate the current query.
+    if (this.model instanceof OllamaModel && activeProfile(this.runtimeCfg) !== "custom" && !images?.length) {
+      while (estimatedTextTokens(build(), (s) => this.model.tokenize(s)) > this.runtimeCfg.MAX_CONTEXT_TOKENS) {
+        const idx = history.findIndex((r, i) => i % 2 === 0 && i+1 < history.length && !pinnedSet.has(r.id) && !pinnedSet.has(history[i+1].id));
+        if (idx < 0) throw new PipelineError("PROMPT_TOKEN_LIMIT");
+        history.splice(idx, 2);
+      }
+    }
+    return build();
   }
 
   private findCandidate(
@@ -1301,6 +1313,18 @@ export class Service {
         reload_error: reloadError,
       };
     });
+  }
+
+  public async runtimePerformance(): Promise<RuntimePerformanceResponse> {
+    const [running, gpus] = await Promise.all([runningOllamaModels(), sampleNvidia()]);
+    const cfg = this.runtimeCfg;
+    const rows = this.db.transaction(c => c.prepare("SELECT config_id,stage,metadata FROM model_runs ORDER BY rowid DESC LIMIT 2000").all() as {config_id:string;stage:string;metadata:string}[]);
+    return {
+      sampled_at: nowIso(), ollama_available:running.available, running:running.models, gpus,
+      profiles:structuredClone([...PROFILES]), active_profile:activeProfile(cfg),
+      active_config_id:this.configId, configured_vram_mib:cfg.MAX_VRAM_MIB,
+      groups:performanceGroups(rows), recorded_call_limit:2000,
+    };
   }
 
   public runtimeStats(): RuntimeStats {

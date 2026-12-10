@@ -13,6 +13,8 @@ import { computeConfigHash } from "../config.js";
 import { blockedAttempts } from "../offline.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "./types.js";
 import { OllamaNdjson } from "./ollamaStream.js";
+import { outputBudget } from "./performanceProfiles.js";
+import { parseRunningModels } from "./runtimeTelemetry.js";
 
 export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
@@ -133,6 +135,14 @@ export async function listOllamaModels(
   }
 }
 
+export async function runningOllamaModels() {
+  try {
+    const data = await ollamaRequest("GET", "/api/ps", undefined, 2000);
+    if (!Array.isArray(data.models)) return {available:false, models:[]};
+    return {available:true,models:parseRunningModels(data)};
+  } catch { return {available:false,models:[]}; }
+}
+
 export function fallbackTokenize(text: string): number[] {
   const byteLen = Buffer.byteLength(String(text ?? ""), "utf8");
   if (byteLen === 0) return [];
@@ -197,10 +207,8 @@ export class OllamaModel implements ModelAdapter {
     const rssBefore = process.memoryUsage().rss;
     const start = performance.now();
 
-    const limit =
-      purpose === "suggestions"
-        ? Math.floor(this.settings.MAX_SUGGESTION_TOKENS)
-        : Math.floor(this.settings.MAX_RESPONSE_TOKENS);
+    const budget = outputBudget(this.settings, purpose, messages, (s) => this.tokenize(s));
+    const limit = Math.floor(budget.limit);
 
     const options: Record<string, number> = {
       temperature:
@@ -288,6 +296,8 @@ export class OllamaModel implements ModelAdapter {
       temperature: Number(this.settings.TEMPERATURE),
       top_p: Number(this.settings.TOP_P),
       max_tokens: limit,
+      estimated_input_tokens_profile: budget.estimated,
+      offload_policy: ngl < 0 ? "ollama_auto" : ngl === 0 ? "cpu_requested" : "manual_layers_requested",
       purpose,
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,

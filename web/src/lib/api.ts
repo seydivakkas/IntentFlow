@@ -8,6 +8,7 @@ import type {
   ConversationSummary,
   HealthResponse,
   ModelsRegistryResponse,
+  RuntimePerformanceResponse,
   PreviewResponse,
   TurnResponse,
 } from "@shared/types";
@@ -109,6 +110,7 @@ export const api = {
   config: () => request<ConfigView>("GET", "/v1/config"),
   updateConfig: (patch: Record<string, unknown>) => request<ConfigUpdateResult>("PUT", "/v1/config", patch),
   models: () => request<ModelsRegistryResponse>("GET", "/v1/models"),
+  runtimePerformance: () => request<RuntimePerformanceResponse>("GET", "/v1/runtime/performance"),
   listConversations: () => request<ConversationSummary[]>("GET", "/v1/conversations"),
   createConversation: (consent: boolean) =>
     request<{ id: string; consent: boolean; schema_version: number }>("POST", "/v1/conversations", { consent }),
