@@ -123,6 +123,8 @@ export const ChatPage: React.FC = () => {
   const provLbl = apiOk && config ? config.MODEL_PROVIDER.toUpperCase() : "-";
   const modeLbl = apiOk ? backendMode(config) : "-";
   const latest = conversationData?.latest ?? null;
+  const turnStyle = latest?.suggestion_preferences?.style ?? config?.suggestion_style;
+  const turnCount = latest?.suggestion_preferences?.count ?? config?.NUM_SUGGESTIONS ?? 3;
   const messages = conversationData?.messages ?? [];
   const enabled = Boolean(conversationData?.conversation?.consent);
   const pinnedMsgSet = new Set(analysis?.pinned_message_ids ?? []);
@@ -795,14 +797,14 @@ export const ChatPage: React.FC = () => {
                         <div className="if-muted" style={{ fontSize: 12 }}>
                           {latest.suggestions.length} aday
                           {pinnedSuggestionIds.length > 0 ? ` · ${pinnedSuggestionIds.length} sabit` : ""} · Strateji:{" "}
-                          {dash(config?.suggestion_style)}
+                          {dash(turnStyle)}
                         </div>
                       </div>
 
                       <div className="if-row" style={{ gap: 8 }}>
                         <div className="if-segmented" aria-label="Takip kart sayısı (1-5)">
                           {([1, 2, 3, 4, 5] as const).map((n) => {
-                            const activeCount = config?.NUM_SUGGESTIONS ?? latest.suggestions.length;
+                            const activeCount = turnCount;
                             return (
                               <button
                                 key={n}
@@ -832,9 +834,9 @@ export const ChatPage: React.FC = () => {
                               key={s}
                               type="button"
                               disabled={busy}
-                              className={`if-seg-btn ${config?.suggestion_style === s ? "active" : ""}`}
+                              className={`if-seg-btn ${turnStyle === s ? "active" : ""}`}
                               onClick={() => {
-                                if (config?.suggestion_style !== s) {
+                                if (turnStyle !== s) {
                                   void refreshCards(latest.turn_id, {
                                     style: s,
                                     toastMsg: `Strateji '${s}' olarak güncellendi ve yeni öneriler üretildi.`,
@@ -872,7 +874,7 @@ export const ChatPage: React.FC = () => {
                           className="if-btn if-btn-sm"
                           disabled={busy}
                           onClick={() => {
-                            const targetN = config?.NUM_SUGGESTIONS ?? latest.suggestions.length;
+                            const targetN = turnCount;
                             if (pinnedSuggestionIds.length >= targetN) {
                               showToast(
                                 `${targetN} önerinin tamamı sabitli; yenilemek için en az birinin sabitlemesini kaldırın.`,
@@ -977,7 +979,7 @@ export const ChatPage: React.FC = () => {
             {!liveAnswer && latest && latest.status === "suggestions_failed" && (
               <div className="if-alert-warn if-between">
                 <span>
-                  Yanıt kaydedildi ancak {config?.NUM_SUGGESTIONS ?? 3} geçerli takip önerisi üretilemedi:{" "}
+                  Yanıt kaydedildi ancak {turnCount} geçerli takip önerisi üretilemedi:{" "}
                   {dash(latest.error_code)}
                 </span>
                 <button

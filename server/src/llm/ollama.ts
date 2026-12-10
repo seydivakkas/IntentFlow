@@ -15,6 +15,7 @@ import type { ChatMessage, GenerationResult, ModelAdapter } from "./types.js";
 import { OllamaNdjson } from "./ollamaStream.js";
 import { outputBudget } from "./performanceProfiles.js";
 import { parseRunningModels } from "./runtimeTelemetry.js";
+import { cacheMetrics } from "./prefixCache.js";
 
 export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
@@ -240,7 +241,7 @@ export class OllamaModel implements ModelAdapter {
       model: this.modelName,
       messages: formattedMessages,
       stream: Boolean(onSnapshot),
-      ...(purpose === "suggestions" && messages[0]?.content.startsWith("follow_up.v1\n") ? { format: "json" } : {}),
+      ...(purpose === "suggestions" && (messages[0]?.content.startsWith("follow_up.v1\n") || messages[0]?.content.startsWith("follow_up.v2\n")) ? { format: "json" } : {}),
       keep_alive: "30m",
       think: false,
       options,
@@ -290,6 +291,7 @@ export class OllamaModel implements ModelAdapter {
     const decodeMs = durationMs(data.eval_duration);
     const metrics: Record<string, unknown> = {
       provider: "ollama",
+      ...cacheMetrics(data),
       model: this.modelName,
       config_hash: computeConfigHash(this.settings),
       seed: Math.floor(this.settings.SEED),

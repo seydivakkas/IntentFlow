@@ -35,7 +35,7 @@ export function summarize(values: number[]): SampleSummary {
   return {n:v.length, median:v.length % 2 ? v[middle] : (v[middle-1]+v[middle])/2, p95:v[Math.ceil(v.length*.95)-1]};
 }
 export function performanceGroups(rows: {config_id:string; stage:string; metadata:string}[]): PerformanceGroup[] {
-  const grouped = new Map<string, { config_id:string; provider:string; model:string; stage:string; calls:number; latency:number[]; ttft:number[]; decode:number[] }>();
+  const grouped = new Map<string, { config_id:string; provider:string; model:string; stage:string; calls:number; latency:number[]; ttft:number[]; decode:number[]; queue_wait:number[]; cache_hit_pct:number[]; cached_tokens:number[]; prefill:number[] }>();
   for (const row of rows) {
     let m: Record<string, unknown>;
     try { m = JSON.parse(row.metadata); } catch { continue; }
@@ -44,11 +44,11 @@ export function performanceGroups(rows: {config_id:string; stage:string; metadat
     const model = typeof m.model === "string" ? m.model : "unknown";
     const key = JSON.stringify([row.config_id, provider, model, row.stage]);
     let g = grouped.get(key);
-    if (!g) { g = {config_id:row.config_id,provider,model,stage:row.stage,calls:0,latency:[],ttft:[],decode:[]}; grouped.set(key,g); }
+    if (!g) { g = {config_id:row.config_id,provider,model,stage:row.stage,calls:0,latency:[],ttft:[],decode:[],queue_wait:[],cache_hit_pct:[],cached_tokens:[],prefill:[]}; grouped.set(key,g); }
     g.calls++;
-    for (const [field, values] of [["latency_ms",g.latency],["first_visible_token_ms",g.ttft],["ollama_decode_tokens_per_second",g.decode]] as const) {
+    for (const [field, values] of [["latency_ms",g.latency],["first_visible_token_ms",g.ttft],["ollama_decode_tokens_per_second",g.decode],["inference_queue_wait_ms",g.queue_wait],["ollama_prompt_cache_hit_pct",g.cache_hit_pct],["ollama_prompt_cached_tokens",g.cached_tokens],["ollama_prefill_ms",g.prefill]] as const) {
       const value = m[field]; if (typeof value === "number" && Number.isFinite(value) && value >= 0) values.push(value);
     }
   }
-  return Array.from(grouped.values()).map(g=>({config_id:g.config_id,provider:g.provider,model:g.model,stage:g.stage,calls:g.calls,latency:summarize(g.latency),ttft:summarize(g.ttft),decode:summarize(g.decode)}));
+  return Array.from(grouped.values()).map(g=>({config_id:g.config_id,provider:g.provider,model:g.model,stage:g.stage,calls:g.calls,latency:summarize(g.latency),ttft:summarize(g.ttft),decode:summarize(g.decode),queue_wait:summarize(g.queue_wait),cache_hit_pct:summarize(g.cache_hit_pct),cached_tokens:summarize(g.cached_tokens),prefill:summarize(g.prefill)}));
 }

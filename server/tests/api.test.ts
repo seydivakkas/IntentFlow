@@ -63,7 +63,7 @@ function makeStubModel(configPath: string): ModelAdapter {
         ];
         const filtered = pool.filter((item) => sys.includes(item.intent));
         const candidates = filtered.slice(0, needed);
-        text = JSON.stringify(sys.startsWith("follow_up.v1\n") ? { intent: { current: "clarify", next_intent: "practice", confidence: 0.85 }, candidates } : candidates);
+        text = JSON.stringify((sys.startsWith("follow_up.v1\n") || sys.startsWith("follow_up.v2\n")) ? { intent: { current: "clarify", next_intent: "practice", confidence: 0.85 }, candidates } : candidates);
       }
       return {
         text,
@@ -130,6 +130,59 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
     } finally {
       await app.close();
     }
+  });
+
+  it("allows independent session mutations during inference and isolates prompts and config barriers", async () => {
+    const ws = createTempWorkspace();
+    cleanupDirs.push(ws.dir);
+    const model = makeStubModel(ws.configPath);
+    const originalGenerate = model.generate.bind(model);
+    let entered!: () => void, release!: () => void;
+    const firstEntered = new Promise<void>(r => { entered = r; });
+    const firstRelease = new Promise<void>(r => { release = r; });
+    const calls: {purpose:string; messages:ChatMessage[]}[] = [];
+    let active = 0, peak = 0;
+    model.generate = async (messages, purpose = "answer") => {
+      active++; peak = Math.max(peak, active);
+      calls.push({purpose, messages:structuredClone(messages)});
+      try {
+        if (calls.length === 1) { entered(); await firstRelease; }
+        return await originalGenerate(messages, purpose);
+      } finally { active--; }
+    };
+    const {app,service} = await createApp({configPath:ws.configPath,port:PORT,modelOverride:model,skipAutoModel:true,skipOfflineGuard:true});
+    try {
+      const a=(await service.create(false)).id, b=(await service.create(false)).id;
+      const qa="Merge sort algoritması nasıl çalışır? OTURUM_ALFA";
+      const qb="Merge sort algoritması nedir? OTURUM_BETA";
+      const key=()=>crypto.randomUUID().replace(/-/g,"");
+      const first=service.turn(a,key(),{query:qa});
+      await firstEntered;
+      // Unlike the original global mutex, a different session can mutate SQLite now.
+      const independent=await service.reset(b,true);
+      expect(independent.learning_epoch).toBe(1);
+      const second=service.turn(b,key(),{query:qb});
+      const before=service.getConfig().config_hash;
+      const patch=service.updateConfig({suggestion_style:"Akademik"});
+      expect(service.getConfig().config_hash).toBe(before);
+      release();
+      const [ta,tb,updated]=await Promise.all([first,second,patch]);
+      expect(peak).toBe(1);
+      expect(ta.status).toBe("complete");expect(tb.status).toBe("complete");
+      expect(ta.suggestion_preferences?.style).toBe("Dengeli");
+      expect(tb.suggestion_preferences?.style).toBe("Dengeli");
+      expect(updated.config.suggestion_style).toBe("Akademik");
+      expect(ta.messages.map(m=>m.content).join(" ")).not.toContain("OTURUM_BETA");
+      expect(tb.messages.map(m=>m.content).join(" ")).not.toContain("OTURUM_ALFA");
+      for(const c of calls){
+        const text=c.messages.map(m=>m.content).join(" ");
+        expect(text.includes("OTURUM_ALFA")&&text.includes("OTURUM_BETA")).toBe(false);
+      }
+      expect(ta.model_runs.every(r=>typeof r.metadata.inference_queue_wait_ms==="number")).toBe(true);
+      await expect(service.feedback(b,ta.suggestions[0].id,1)).rejects.toThrow("SUGGESTION_NOT_FOUND");
+      await service.deleteConversation(a);
+      expect(service.get(b).latest?.turn_id).toBe(tb.turn_id);
+    } finally { release(); await app.close(); }
   });
 
   it("streams a real observer sequence, persists before answer_ready and replays the same request without new inference", async () => {
@@ -292,6 +345,9 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(refreshRes.statusCode).toBe(200);
       const refreshed = refreshRes.json();
       expect(refreshed.suggestions).toHaveLength(3);
+      expect(refreshed.suggestion_preferences.style).toBe("Akademik");
+      const globalAfterRefresh = (await app.inject({method:"GET",url:"/v1/config",headers:localHeaders})).json();
+      expect(globalAfterRefresh.suggestion_style).not.toBe("Akademik");
       expect(refreshed.suggestions.some((s: { id: string }) => s.id === firstSuggId)).toBe(true);
 
       // 6b. Expand suggestion count from 3 -> 5 (preserving existing 3) and shrink 5 -> 2 instantaneously
@@ -310,6 +366,8 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(expand5Res.statusCode).toBe(200);
       const expanded5 = expand5Res.json();
       expect(expanded5.suggestions).toHaveLength(5);
+      expect(expanded5.suggestion_preferences.count).toBe(5);
+      expect((await app.inject({method:"GET",url:"/v1/config",headers:localHeaders})).json().NUM_SUGGESTIONS).toBe(3);
       expect(expanded5.suggestions.map((s: { rank: number }) => s.rank)).toEqual([1, 2, 3, 4, 5]);
       expect(expanded5.suggestions.some((s: { id: string }) => s.id === firstSuggId)).toBe(true);
 

@@ -299,7 +299,7 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
       if (!code || !/^[A-Z0-9_]+$/.test(code)) {
         code = "LOCAL_PIPELINE_ERROR";
       }
-      const status = code.endsWith("NOT_FOUND")
+      const status = code === "SESSION_QUEUE_FULL" || code === "INFERENCE_QUEUE_FULL" ? 503 : code.endsWith("NOT_FOUND")
         ? 404
         : code === "STALE_SUGGESTION" || code === "IDEMPOTENCY_KEY_CONFLICT" || code === "FEEDBACK_ALREADY_RECORDED"
           ? 409
@@ -397,14 +397,14 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
 
   app.post("/v1/images/generate", async (req) => {
     const body = parseBody(ImageGenSchema, req.body);
-    return generateOllamaImage(body.prompt);
+    return service.runAuxiliary(() => generateOllamaImage(body.prompt));
   });
 
   app.get("/v1/speech/status", async () => getLocalSpeechStatus());
 
   app.post("/v1/speech/transcribe", async (req) => {
     const body = parseBody(SpeechTranscribeSchema, req.body);
-    return transcribeLocalAudio(body.audio_base64);
+    return service.runAuxiliary(() => transcribeLocalAudio(body.audio_base64));
   });
 
   app.post<{ Params: { cid: string; sid: string } }>(
