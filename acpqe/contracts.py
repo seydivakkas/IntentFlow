@@ -6,11 +6,20 @@ import re
 import unicodedata
 
 VERSION = 1
-INTENTS = ("clarify", "summarize", "compare", "transform", "verify",
-           "expand", "next_step", "alternative", "practice")
-LABELS = dict(zip(INTENTS, ("Netleştirme", "Özetleme", "Karşılaştırma",
-    "Dönüştürme", "Doğrulama", "Genişletme", "Sonraki adım",
-    "Alternatif yaklaşım", "Alıştırma")))
+INTENTS = (
+    "clarify", "summarize", "compare", "transform", "verify",
+    "expand", "next_step", "alternative", "practice",
+    "debug", "optimize", "code_example", "architecture", "tradeoff",
+    "edge_cases", "test_cases", "security", "step_by_step", "deep_dive",
+    "real_world", "analogy", "checklist", "troubleshoot", "refactor",
+)
+LABELS = dict(zip(INTENTS, (
+    "Netleştirme", "Özetleme", "Karşılaştırma", "Dönüştürme", "Doğrulama",
+    "Genişletme", "Sonraki adım", "Alternatif yaklaşım", "Alıştırma",
+    "Hata ayıklama", "Optimizasyon", "Kod örneği", "Mimari tasarım", "Artı/eksi analizi",
+    "Sınır durumları", "Test senaryosu", "Güvenlik incelemesi", "Adım adım rehber", "Derinlemesine analiz",
+    "Gerçek dünya örneği", "Analoji ile anlatım", "Kontrol listesi", "Sorun giderme", "Yeniden düzenleme",
+)))
 
 
 class PipelineError(RuntimeError):
@@ -38,6 +47,18 @@ def overlap(a, b):
     return len(x & y) / max(1, len(x | y))
 
 
+def strip_json_fences(text):
+    cleaned = str(text or "").strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    return cleaned
+
+
 def strict_json(text):
     def pairs(items):
         result = {}
@@ -48,7 +69,7 @@ def strict_json(text):
         return result
     def bad(value):
         raise ValueError(value)
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=bad)
+    return json.loads(strip_json_fences(text), object_pairs_hook=pairs, parse_constant=bad)
 
 
 @dataclass(frozen=True)
