@@ -62,7 +62,8 @@ function makeStubModel(configPath: string): ModelAdapter {
           { label: `Örnek ${callNum}: Birim test senaryolarını maddeler halinde yaz`, intent: "test_cases" },
         ];
         const filtered = pool.filter((item) => sys.includes(item.intent));
-        text = JSON.stringify(filtered.slice(0, needed));
+        const candidates = filtered.slice(0, needed);
+        text = JSON.stringify(sys.startsWith("follow_up.v1\n") ? { intent: { current: "clarify", next_intent: "practice", confidence: 0.85 }, candidates } : candidates);
       }
       return {
         text,
@@ -170,6 +171,7 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(t1.status).toBe("complete");
       expect(t1.suggestions).toHaveLength(3);
       expect(t1.messages).toHaveLength(2);
+      expect(t1.model_runs.map((run: { stage: string }) => run.stage)).toEqual(["answer", "follow_up"]);
 
       // Idempotent retry returns same turn_id
       const turn1Replay = await app.inject({

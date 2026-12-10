@@ -3,6 +3,7 @@
  * consistent error DTOs, and static SPA serving for the React Studio frontend.
  */
 import crypto from "node:crypto";
+import { PassThrough } from "node:stream";
 import fs from "node:fs";
 import path from "node:path";
 import fastifyStatic from "@fastify/static";
@@ -351,6 +352,46 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
   app.post<{ Params: { cid: string } }>("/v1/conversations/:cid/messages", async (req) => {
     const body = parseBody(MessageSchema, req.body);
     return service.turn(req.params.cid, body.request_key, { query: body.query, images: body.images });
+  });
+
+  function streamTurn(reply: FastifyReply, cid: string, key: string, input: { query?: string; suggestionId?: string; images?: string[] }): FastifyReply {
+    const stream = new PassThrough();
+    const emit = (event: string, data: unknown) => {
+      if (stream.destroyed || stream.writableEnded) return;
+      // A disconnected/slow consumer must not hold the inference mutex.
+      if (stream.writableLength > 1024 * 1024) { stream.destroy(); return; }
+      stream.write("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n");
+    };
+    const heartbeat = setInterval(() => {
+      if (!stream.destroyed && !stream.writableEnded) {
+        if (stream.writableLength > 1024 * 1024) stream.destroy();
+        else stream.write(": heartbeat\n\n");
+      }
+    }, 15000);
+    heartbeat.unref();
+    stream.once("close", () => clearInterval(heartbeat));
+    reply.header("Content-Type", "text/event-stream; charset=utf-8").header("Cache-Control", "no-store").header("X-Accel-Buffering", "no");
+    reply.send(stream);
+    emit("start", {});
+    void service.turn(cid, key, input, {
+      onSnapshot: (text) => emit("answer_snapshot", { text }),
+      onAnswerReady: (text) => emit("answer_ready", { text }),
+    }).then((turn) => emit("done", turn)).catch((err: unknown) => {
+      const code = (err instanceof PipelineError || err instanceof FoundationError) && /^[A-Z0-9_]+$/.test(err.message)
+        ? err.message : "LOCAL_PIPELINE_ERROR";
+      emit("error", { error_code: code });
+    }).finally(() => { clearInterval(heartbeat); if (!stream.destroyed) stream.end(); });
+    return reply;
+  }
+
+  app.post<{ Params: { cid: string } }>("/v1/conversations/:cid/messages/stream", async (req, reply) => {
+    const body = parseBody(MessageSchema, req.body);
+    return streamTurn(reply, req.params.cid, body.request_key, { query: body.query, images: body.images });
+  });
+
+  app.post<{ Params: { cid: string; sid: string } }>("/v1/conversations/:cid/suggestions/:sid/execute/stream", async (req, reply) => {
+    const body = parseBody(ExecuteSchema, req.body);
+    return streamTurn(reply, req.params.cid, body.request_key, { suggestionId: req.params.sid });
   });
 
   app.post("/v1/images/generate", async (req) => {

@@ -1,0 +1,9 @@
+# ADR — Studio joint inference and incremental answer transport (proposed)
+
+Scope: Studio development branch only; CONSTRAINTS §§5.2–5.3, 6, 7, 8, 9, 10, 11, 16, 18. The existing React/Node/Ollama development fork is not the normative Python/2B acceptance path. PR #8 is a separate Python implementation. No model identity or CONSTRAINTS modification.
+
+Decision: M02/M03 use one versioned JSON object in normal turns, independently validated. One bounded extra joint inference on invalid output; existing deterministic contextual fallback can fill gaps, or explicit suggestions_failed. Refresh stays M03-only. Store one actual follow_up model_runs row per invocation, not synthetic separate stage rows. Ollama JSON mode is used only for the joint object. Token estimate is not an exact tokenizer.
+
+Transport: old JSON routes remain; additive POST /messages/stream and /suggestions/:sid/execute/stream use SSE with start, answer_snapshot (replacement, not delta), answer_ready (after SQLite commit), done (canonical TurnResponse), error. Existing loopback guards and headers remain. Native Ollama NDJSON is decoded incrementally, thinking field ignored, explicit think tags filtered, final done required. No fake token replay for adapters without native streaming; they emit answer_ready only. The original global mutex remains. Disconnect does not cancel persisted work; recover via GET or same request key; UI does not automatically resend. 15s heartbeats, bounded stream buffer, provisional text is React-escaped; final canonical rendering after refresh. No claims of actual latency or quality improvement until local benchmark.
+
+Verification: new/updated fixture tests cover joint call count and NDJSON. Typecheck, full CI, actual model, browser and GPU benchmark must run before merge. Report TTFT and answer commit/complete wall-clock separately; compare baseline and joint candidate relevance, fallback/ retry and truncation rates.

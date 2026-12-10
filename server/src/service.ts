@@ -40,7 +40,8 @@ import {
   type IntentResult,
 } from "./acpqe/contracts.js";
 import { expandPrompt } from "./acpqe/dynamicPromptExpansion.js";
-import { predictIntent, type StageRunner } from "./acpqe/intentPrediction.js";
+import type { StageRunner } from "./acpqe/intentPrediction.js";
+import { generateFollowUp } from "./acpqe/followUp.js";
 import { generateCandidates } from "./acpqe/nextQueryGeneration.js";
 import { ANSWER, EXPAND, REGISTRY } from "./acpqe/templates.js";
 import {
@@ -549,7 +550,11 @@ export class Service {
     cid: string,
     requestKey: string,
     opts: { query?: string; suggestionId?: string; images?: string[] },
+    observer?: { onSnapshot: (text: string) => void; onAnswerReady: (text: string) => void },
   ): Promise<TurnResponse> {
+    const notify = (fn: ((text: string) => void) | undefined, text: string) => {
+      try { fn?.(text); } catch { /* transport cannot corrupt persistence */ }
+    };
     const hasQuery = opts.query !== undefined;
     const hasSugg = opts.suggestionId !== undefined;
     if (hasQuery === hasSugg) {
@@ -644,10 +649,10 @@ export class Service {
       // Phase 2: Generate primary answer (outside SQLite write lock so reads remain fast)
       let answerResult: GenerationResult;
       try {
-        answerResult = await this.model.generate(
-          prep.promptMessages,
-          prep.expanded ? "expanded_prompt" : "answer",
-        );
+        const purpose = prep.expanded ? "expanded_prompt" : "answer";
+        answerResult = observer && this.model.generateStreaming
+          ? await this.model.generateStreaming(prep.promptMessages, purpose, (text) => notify(observer.onSnapshot, text))
+          : await this.model.generate(prep.promptMessages, purpose);
       } catch (err) {
         if (err instanceof FoundationError || err instanceof PipelineError) {
           throw new PipelineError(err.message);
@@ -707,7 +712,10 @@ export class Service {
         { write: true },
       );
 
-      // Phase 4: Run analysis stages (M01 -> M02 -> M03 -> M04)
+      // Answer is durable before notifying the client; suggestions follow separately.
+      notify(observer?.onAnswerReady, answerResult.text);
+
+      // Phase 4: M01 -> shared M02/M03 inference -> M04
       const stageRuns: Array<{ stage: string; result: GenerationResult }> = [];
       const stageErrors: Array<{ stage: string; error_code: string }> = [];
 
@@ -736,12 +744,10 @@ export class Service {
           pinnedMessageIds: prep.pinnedIds,
           intent: prep.priorIntent,
         });
-        intent = await predictIntent(snap, runStage, this.runtimeCfg.intent_threshold);
         const targetCount = Math.max(1, Math.min(5, this.runtimeCfg.NUM_SUGGESTIONS));
-        const proposals = await generateCandidates(snap, intent, this.model, this.runtimeCfg, runStage, {
-          style: this.runtimeCfg.suggestion_style,
-          count: targetCount,
-        });
+        const followUp = await generateFollowUp(snap, this.model, this.runtimeCfg, runStage, targetCount);
+        intent = followUp.intent;
+        const proposals = followUp.proposals;
         ranked = rankSuggestions(proposals, snap, intent, historyAfterAnswer.stats, {
           weights: this.runtimeCfg.ranking_weights,
           minObservations: this.runtimeCfg.min_observations,

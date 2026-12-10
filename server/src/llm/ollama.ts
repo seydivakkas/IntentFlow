@@ -12,6 +12,7 @@ import { FoundationError } from "../acpqe/contracts.js";
 import { computeConfigHash } from "../config.js";
 import { blockedAttempts } from "../offline.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "./types.js";
+import { OllamaNdjson } from "./ollamaStream.js";
 
 export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
@@ -23,6 +24,7 @@ function ollamaRequest(
   reqPath: string,
   body?: Record<string, unknown>,
   timeoutMs = 300_000,
+  onSnapshot?: (text: string) => void,
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const payload = body !== undefined ? Buffer.from(JSON.stringify(body), "utf8") : null;
@@ -43,6 +45,18 @@ function ollamaRequest(
         timeout: timeoutMs,
       },
       (res) => {
+        res.on("error", () => reject(new FoundationError("OLLAMA_UNAVAILABLE")));
+        res.on("aborted", () => reject(new FoundationError("OLLAMA_STREAM_INCOMPLETE")));
+        if (onSnapshot && (res.statusCode ?? 500) < 400) {
+          const parser = new OllamaNdjson(onSnapshot);
+          res.on("data", (chunk: Buffer) => {
+            try { parser.push(chunk); } catch (err) { reject(err); req.destroy(); }
+          });
+          res.on("end", () => {
+            try { resolve(parser.finish()); } catch (err) { reject(err); }
+          });
+          return;
+        }
         const chunks: Buffer[] = [];
         let total = 0;
         res.on("data", (chunk: Buffer) => {
@@ -174,6 +188,7 @@ export class OllamaModel implements ModelAdapter {
   public async generate(
     messages: ChatMessage[],
     purpose: "answer" | "suggestions" | "expanded_prompt" = "answer",
+    onSnapshot?: (text: string) => void,
   ): Promise<GenerationResult> {
     if (!this.loaded && !(await this.verify())) {
       throw new FoundationError(this.loadError ?? "MODEL_NOT_LOADED");
@@ -216,13 +231,18 @@ export class OllamaModel implements ModelAdapter {
     const body = {
       model: this.modelName,
       messages: formattedMessages,
-      stream: false,
+      stream: Boolean(onSnapshot),
+      ...(purpose === "suggestions" && messages[0]?.content.startsWith("follow_up.v1\n") ? { format: "json" } : {}),
       keep_alive: "30m",
       think: false,
       options,
     };
 
-    const data = await ollamaRequest("POST", "/api/chat", body, 300_000);
+    let ttft: number | null = null;
+    const data = await ollamaRequest("POST", "/api/chat", body, 300_000, onSnapshot ? (text) => {
+      if (text && ttft === null) ttft = Number((performance.now() - start).toFixed(3));
+      onSnapshot(text);
+    } : undefined);
     const elapsedMs = performance.now() - start;
     const rssAfter = process.memoryUsage().rss;
     const peakRss = Math.max(rssBefore, rssAfter);
@@ -273,6 +293,8 @@ export class OllamaModel implements ModelAdapter {
       completion_tokens: completionTokens,
       total_tokens: promptTokens + completionTokens,
       latency_ms: Number(elapsedMs.toFixed(3)),
+      first_visible_token_ms: ttft,
+      streamed: Boolean(onSnapshot),
       tokens_per_second_end_to_end: tps,
       ollama_total_ms: durationMs(data.total_duration),
       ollama_load_ms: durationMs(data.load_duration),
@@ -289,6 +311,10 @@ export class OllamaModel implements ModelAdapter {
     };
 
     return { text, metrics };
+  }
+
+  public generateStreaming(messages: ChatMessage[], purpose: "answer" | "expanded_prompt", onSnapshot: (text: string) => void): Promise<GenerationResult> {
+    return this.generate(messages, purpose, onSnapshot);
   }
 
   public close(): void {
