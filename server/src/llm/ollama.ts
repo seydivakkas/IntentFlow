@@ -17,6 +17,22 @@ export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
 const THINK_BLOCK_RE = /<think>[\s\S]*?<\/think>\s*/gi;
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+const modelCapsCache = new Map<string, string[]>();
+
+async function getModelCapabilities(modelName: string): Promise<string[]> {
+  const cached = modelCapsCache.get(modelName);
+  if (cached) return cached;
+  try {
+    const info = await ollamaRequest("POST", "/api/show", { model: modelName }, 4000);
+    const caps = Array.isArray(info.capabilities)
+      ? info.capabilities.map((c) => String(c).toLowerCase())
+      : [];
+    modelCapsCache.set(modelName, caps);
+    return caps;
+  } catch {
+    return [];
+  }
+}
 
 function ollamaRequest(
   method: "GET" | "POST",
@@ -66,6 +82,14 @@ function ollamaRequest(
             }
           }
           if ((res.statusCode ?? 500) >= 400) {
+            const errMsg =
+              data && typeof data === "object" && !Array.isArray(data)
+                ? String((data as Record<string, unknown>).error ?? "")
+                : "";
+            if (/image input is not supported|mmproj|does not support vision/i.test(errMsg)) {
+              reject(new FoundationError("VISION_NOT_SUPPORTED_BY_MODEL"));
+              return;
+            }
             reject(new FoundationError("OLLAMA_API_ERROR"));
             return;
           }
@@ -212,6 +236,16 @@ export class OllamaModel implements ModelAdapter {
       }
       return { role: m.role, content: m.content };
     });
+
+    const hasImages = formattedMessages.some(
+      (m) => "images" in m && Array.isArray(m.images) && m.images.length > 0,
+    );
+    if (hasImages) {
+      const caps = await getModelCapabilities(this.modelName);
+      if (caps.length > 0 && !caps.includes("vision")) {
+        throw new FoundationError("VISION_NOT_SUPPORTED_BY_MODEL");
+      }
+    }
 
     const body = {
       model: this.modelName,

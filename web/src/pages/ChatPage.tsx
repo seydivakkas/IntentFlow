@@ -193,7 +193,14 @@ export const ChatPage: React.FC = () => {
       setAttachedImages([]);
       await refreshAll(cid);
     } catch (err) {
-      showToast(`Yanıt alınamadı: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+      const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+      if (code === "VISION_NOT_SUPPORTED_BY_MODEL") {
+        showToast(
+          `Seçili model (${mName}) görsel (vision) desteklemiyor. Model yöneticisinden (P07) qwen3.5:4b veya gemma4:12b gibi görsel destekli bir model seçin.`,
+        );
+      } else {
+        showToast(`Yanıt alınamadı: ${code}`);
+      }
     } finally {
       setBusyState(false);
     }
