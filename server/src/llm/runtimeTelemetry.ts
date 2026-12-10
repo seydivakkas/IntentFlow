@@ -36,7 +36,10 @@ export function sampleNvidia(): Promise<GpuObservation[] | null> {
   pending = (async()=>{
     let value: GpuObservation[] | null = null;
     try {
-      const result=await run("nvidia-smi",["--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu","--format=csv,noheader,nounits"],{timeout:2000,maxBuffer:65536,windowsHide:true});
+      const options={timeout:2000,maxBuffer:65536,windowsHide:true};
+      let result;
+      try{result=await run("nvidia-smi",["--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu","--format=csv,noheader,nounits"],options);}
+      catch(err){if((err as NodeJS.ErrnoException).code==="ENOENT")throw err;result=await run("nvidia-smi",["--query-gpu=name,memory.total,memory.used,memory.free","--format=csv,noheader,nounits"],options);}
       const parsed=parseNvidiaSmi(result.stdout);
       if (parsed.length) value=parsed;
     } catch { /* no NVIDIA driver/CLI, unavailable rather than fabricated */ }

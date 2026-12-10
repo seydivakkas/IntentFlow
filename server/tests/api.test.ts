@@ -210,6 +210,43 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
     finally{await second.app.close();}
   });
 
+  it("cancels queued image and active refresh, keeps earlier suggestions, and guards JSON export",async()=>{
+    const ws=createTempWorkspace();cleanupDirs.push(ws.dir);
+    const model=makeStubModel(ws.configPath);const original=model.generate.bind(model);
+    let block=false;let entered!:()=>void;const started=new Promise<void>(r=>{entered=r;});
+    model.generate=async(messages,purpose,signal)=>{
+      if(block&&purpose==="suggestions"){entered();await new Promise<void>((_,reject)=>{if(signal?.aborted)reject(signal.reason);else signal?.addEventListener("abort",()=>reject(signal.reason),{once:true});});}
+      return original(messages,purpose);
+    };
+    const {app,service}=await createApp({configPath:ws.configPath,port:PORT,modelOverride:model,skipAutoModel:true,skipOfflineGuard:true});
+    try{
+      const cid=(await service.create(false)).id,key=crypto.randomUUID().replace(/-/g,"");
+      const query="Merge sort algoritması nasıl çalışır? PRIVATE_TEST_MARKER_772";
+      const turn=await service.turn(cid,key,{query});
+      expect(turn.status).toBe("complete");
+      block=true;
+      const refresh=service.refreshSuggestions(cid,turn.turn_id);
+      const refreshFailure=expect(refresh).rejects.toThrow("INFERENCE_CANCELLED");
+      await started;
+      let ran=false;
+      const image=service.runAuxiliary("image",async()=>{ran=true;return "image";});
+      const imageFailure=expect(image).rejects.toThrow("INFERENCE_CANCELLED");
+      await new Promise(r=>setImmediate(r));
+      const diagnostics=await service.diagnostics();
+      const im=diagnostics.jobs.find(j=>j.kind==="image")!;
+      const re=diagnostics.jobs.find(j=>j.kind==="suggestion_refresh")!;
+      expect(im.state).toBe("waiting_model");expect(re.state).toBe("generating_suggestions");
+      service.cancelJob(im.id);await imageFailure;expect(ran).toBe(false);
+      service.cancelJob(re.id);await refreshFailure;
+      expect(service.get(cid).latest?.suggestions.map(s=>s.id)).toEqual(turn.suggestions.map(s=>s.id));
+      const denied=await app.inject({method:"GET",url:"/v1/runtime/diagnostics/export/json",headers:{host:localHeaders.host}});
+      expect(denied.statusCode).toBe(403);
+      const exported=await app.inject({method:"GET",url:"/v1/runtime/diagnostics/export/json",headers:localHeaders});
+      expect(exported.statusCode).toBe(200);expect(exported.body).not.toContain("PRIVATE_TEST_MARKER_772");expect(exported.body).not.toContain("input_hash");
+      expect(exported.json().jobs.filter((j:{state:string})=>j.state==="cancelled")).toHaveLength(2);
+    }finally{await app.close();}
+  });
+
   it("recovers pre-answer interrupted job without rerunning the same request",async()=>{
     const ws=createTempWorkspace();cleanupDirs.push(ws.dir);
     const opts={configPath:ws.configPath,port:PORT,modelOverride:makeStubModel(ws.configPath),skipAutoModel:true,skipOfflineGuard:true};
