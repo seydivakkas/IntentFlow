@@ -26,7 +26,7 @@ export const RuntimePerformancePanel: React.FC=()=>{
   return <div className="if-panel if-stack">
     <h3 style={{margin:0}}>Çalışma zamanı performansı</h3>
     <small className="if-muted">5 saniyede bir yerel gözlem · {data?.sampled_at??"Ölçüm bekleniyor"}{error?" · Son sorgu başarısız; gösterilen veri eski olabilir":""}</small>
-    {data && <><strong>Çıkarım kuyruğu</strong><small>Aktif oturum: {data.scheduler.active_sessions}/{data.scheduler.max_active_sessions} · Bekleyen: {data.scheduler.waiting_sessions} · Yapılandırma bariyeri: {data.scheduler.exclusive_active ? "aktif" : data.scheduler.exclusive_waiting ? "bekliyor" : "boş"}</small><small>Model: {data.inference_queue.active}/{data.inference_queue.concurrency} · Bekleyen: {data.inference_queue.waiting}/{data.inference_queue.max_pending} · Reddedilen: {data.inference_queue.rejected}</small></>}
+    {data && <><strong>Çıkarım kuyruğu</strong><small>Aktif oturum: {data.scheduler.active_sessions}/{data.scheduler.max_active_sessions} · Bekleyen iş: {data.scheduler.waiting_sessions} · Yapılandırma bariyeri: {data.scheduler.exclusive_active ? "aktif" : data.scheduler.exclusive_waiting ? "bekliyor" : "boş"}</small><small>Model: {data.inference_queue.active}/{data.inference_queue.concurrency} · Bekleyen: {data.inference_queue.waiting}/{data.inference_queue.max_pending} · Reddedilen: {data.inference_queue.rejected}</small></>}
     <strong>Performans profili: {data?LABEL[data.active_profile]:"-"}</strong>
     <div className="if-row" style={{flexWrap:"wrap"}}>
       {data?.profiles.map(p=><button key={p.id} type="button" className="if-btn if-btn-sm" disabled={busy||applying||config?.MODEL_PROVIDER!=="ollama"} onClick={async()=>{

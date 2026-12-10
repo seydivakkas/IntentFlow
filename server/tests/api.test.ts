@@ -132,6 +132,59 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
     }
   });
 
+  it("allows independent session mutations during inference and isolates prompts and config barriers", async () => {
+    const ws = createTempWorkspace();
+    cleanupDirs.push(ws.dir);
+    const model = makeStubModel(ws.configPath);
+    const originalGenerate = model.generate.bind(model);
+    let entered!: () => void, release!: () => void;
+    const firstEntered = new Promise<void>(r => { entered = r; });
+    const firstRelease = new Promise<void>(r => { release = r; });
+    const calls: {purpose:string; messages:ChatMessage[]}[] = [];
+    let active = 0, peak = 0;
+    model.generate = async (messages, purpose = "answer") => {
+      active++; peak = Math.max(peak, active);
+      calls.push({purpose, messages:structuredClone(messages)});
+      try {
+        if (calls.length === 1) { entered(); await firstRelease; }
+        return await originalGenerate(messages, purpose);
+      } finally { active--; }
+    };
+    const {app,service} = await createApp({configPath:ws.configPath,port:PORT,modelOverride:model,skipAutoModel:true,skipOfflineGuard:true});
+    try {
+      const a=(await service.create(false)).id, b=(await service.create(false)).id;
+      const qa="Merge sort algoritması nasıl çalışır? OTURUM_ALFA";
+      const qb="Merge sort algoritması nedir? OTURUM_BETA";
+      const key=()=>crypto.randomUUID().replace(/-/g,"");
+      const first=service.turn(a,key(),{query:qa});
+      await firstEntered;
+      // Unlike the original global mutex, a different session can mutate SQLite now.
+      const independent=await service.reset(b,true);
+      expect(independent.learning_epoch).toBe(1);
+      const second=service.turn(b,key(),{query:qb});
+      const before=service.getConfig().config_hash;
+      const patch=service.updateConfig({suggestion_style:"Akademik"});
+      expect(service.getConfig().config_hash).toBe(before);
+      release();
+      const [ta,tb,updated]=await Promise.all([first,second,patch]);
+      expect(peak).toBe(1);
+      expect(ta.status).toBe("complete");expect(tb.status).toBe("complete");
+      expect(ta.suggestion_preferences?.style).toBe("Dengeli");
+      expect(tb.suggestion_preferences?.style).toBe("Dengeli");
+      expect(updated.config.suggestion_style).toBe("Akademik");
+      expect(ta.messages.map(m=>m.content).join(" ")).not.toContain("OTURUM_BETA");
+      expect(tb.messages.map(m=>m.content).join(" ")).not.toContain("OTURUM_ALFA");
+      for(const c of calls){
+        const text=c.messages.map(m=>m.content).join(" ");
+        expect(text.includes("OTURUM_ALFA")&&text.includes("OTURUM_BETA")).toBe(false);
+      }
+      expect(ta.model_runs.every(r=>typeof r.metadata.inference_queue_wait_ms==="number")).toBe(true);
+      await expect(service.feedback(b,ta.suggestions[0].id,1)).rejects.toThrow("SUGGESTION_NOT_FOUND");
+      await service.deleteConversation(a);
+      expect(service.get(b).latest?.turn_id).toBe(tb.turn_id);
+    } finally { release(); await app.close(); }
+  });
+
   it("streams a real observer sequence, persists before answer_ready and replays the same request without new inference", async () => {
     const ws = createTempWorkspace();
     cleanupDirs.push(ws.dir);
