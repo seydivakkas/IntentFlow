@@ -234,63 +234,7 @@ export async function generateCandidates(
 
   let bestPartial: CandidateQuery[] = [];
 
-  const completeWithFallback = (): CandidateQuery[] => {
-    // Contextual Turkish fallback (cleanly strips nested fallback suffixes and excludes current query/answer)
-    const topic = extractCleanTopic(snapshot.current_query);
-    if (topic.length < 4 || FORBIDDEN_RE.test(topic)) {
-      throw new PipelineError("NO_VALID_SUGGESTION_SET");
-    }
-    if (!/[çğıöşüÇĞİÖŞÜ]|\b(nedir|nasıl|anlat|örnek|için|ile)\b/i.test(snapshot.current_query)) {
-      throw new PipelineError("NO_VALID_SUGGESTION_SET");
-    }
-
-    const usedIntents = new Set<string>([...bannedIntents, ...bestPartial.map((c) => c.intent)]);
-    const usedLabels: string[] = bestPartial.map((c) => c.label);
-    const bannedLow = new Set<string>([
-      ...bannedLabels.map((x) => x.trim().toLowerCase()),
-      ...usedLabels.map((x) => x.trim().toLowerCase()),
-      snapshot.current_query.trim().toLowerCase(),
-      snapshot.answer.trim().toLowerCase(),
-    ]);
-    const maxTokens = Math.min(64, settings.MAX_SUGGESTION_TOKENS);
-
-    const fallbackPool: ReadonlyArray<[IntentKey, string]> =
-      count === 3 && bestPartial.length === 0 && bannedIntents.size === 0 && bannedLabels.length === 0
-        ? [
-            ...(Object.entries(FALLBACK[1]) as Array<[IntentKey, string]>),
-            ...EXTRA_FALLBACKS.filter(([k]) => !(k in FALLBACK[1])),
-          ]
-        : EXTRA_FALLBACKS;
-
-    const fallbackItems: CandidateQuery[] = [];
-    for (const [key, body] of fallbackPool) {
-      if (bestPartial.length + fallbackItems.length >= count) break;
-      if (usedIntents.has(key)) continue;
-      const candLabel = body.replace("{topic}", topic).trim();
-      const low = candLabel.toLowerCase();
-      if (bannedLow.has(low)) continue;
-      if (candLabel.length < 5 || candLabel.length > 180 || FORBIDDEN_RE.test(candLabel)) continue;
-      if (model.tokenize(candLabel, false).length > maxTokens) continue;
-      if (usedLabels.some((prev) => overlap(candLabel, prev) >= 0.65 || low === prev.toLowerCase())) continue;
-
-      usedIntents.add(key);
-      usedLabels.push(candLabel);
-      bannedLow.add(low);
-      fallbackItems.push({
-        id: crypto.randomUUID().replace(/-/g, ""),
-        label: candLabel,
-        intent: key,
-        source: "contextual_fallback:" + FALLBACK[0],
-        schema_version: SCHEMA_VERSION,
-      });
-    }
-
-    const combined = [...bestPartial, ...fallbackItems];
-    if (combined.length < count) {
-      throw new PipelineError("NO_VALID_SUGGESTION_SET");
-    }
-    return combined.slice(0, count);
-  };
+  const completeWithFallback = () => completeCandidateFallback(snapshot, model, settings, count, bannedIntents, bannedLabels, bestPartial);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let raw: Awaited<ReturnType<StageRunner>> | undefined;
@@ -387,4 +331,84 @@ export async function generateCandidates(
   }
 
   return completeWithFallback();
+}
+
+function completeCandidateFallback(snapshot: ContextSnapshot, model: ModelAdapter, settings: RuntimeConfigData, count: number, bannedIntents: ReadonlySet<string>, bannedLabels: readonly string[], bestPartial: CandidateQuery[]): CandidateQuery[] {
+  // Contextual Turkish fallback (cleanly strips nested fallback suffixes and excludes current query/answer)
+  const topic = extractCleanTopic(snapshot.current_query);
+  if (topic.length < 4 || FORBIDDEN_RE.test(topic)) {
+    throw new PipelineError("NO_VALID_SUGGESTION_SET");
+  }
+  if (!/[çğıöşüÇĞİÖŞÜ]|\b(nedir|nasıl|anlat|örnek|için|ile)\b/i.test(snapshot.current_query)) {
+    throw new PipelineError("NO_VALID_SUGGESTION_SET");
+  }
+
+  const usedIntents = new Set<string>([...bannedIntents, ...bestPartial.map((c) => c.intent)]);
+  const usedLabels: string[] = bestPartial.map((c) => c.label);
+  const bannedLow = new Set<string>([
+    ...bannedLabels.map((x) => x.trim().toLowerCase()),
+    ...usedLabels.map((x) => x.trim().toLowerCase()),
+    snapshot.current_query.trim().toLowerCase(),
+    snapshot.answer.trim().toLowerCase(),
+  ]);
+  const maxTokens = Math.min(64, settings.MAX_SUGGESTION_TOKENS);
+
+  const fallbackPool: ReadonlyArray<[IntentKey, string]> =
+    count === 3 && bestPartial.length === 0 && bannedIntents.size === 0 && bannedLabels.length === 0
+      ? [
+          ...(Object.entries(FALLBACK[1]) as Array<[IntentKey, string]>),
+          ...EXTRA_FALLBACKS.filter(([k]) => !(k in FALLBACK[1])),
+        ]
+      : EXTRA_FALLBACKS;
+
+  const fallbackItems: CandidateQuery[] = [];
+  for (const [key, body] of fallbackPool) {
+    if (bestPartial.length + fallbackItems.length >= count) break;
+    if (usedIntents.has(key)) continue;
+    const candLabel = body.replace("{topic}", topic).trim();
+    const low = candLabel.toLowerCase();
+    if (bannedLow.has(low)) continue;
+    if (candLabel.length < 5 || candLabel.length > 180 || FORBIDDEN_RE.test(candLabel)) continue;
+    if (model.tokenize(candLabel, false).length > maxTokens) continue;
+    if (usedLabels.some((prev) => overlap(candLabel, prev) >= 0.65 || low === prev.toLowerCase())) continue;
+
+    usedIntents.add(key);
+    usedLabels.push(candLabel);
+    bannedLow.add(low);
+    fallbackItems.push({
+      id: crypto.randomUUID().replace(/-/g, ""),
+      label: candLabel,
+      intent: key,
+      source: "contextual_fallback:" + FALLBACK[0],
+      schema_version: SCHEMA_VERSION,
+    });
+  }
+
+  const combined = [...bestPartial, ...fallbackItems];
+  if (combined.length < count) {
+    throw new PipelineError("NO_VALID_SUGGESTION_SET");
+  }
+  return combined.slice(0, count);
+}
+
+/** M03 validation for the combined response. No model invocation here. */
+export function resolveJointCandidates(items: unknown, snapshot: ContextSnapshot, model: ModelAdapter, settings: RuntimeConfigData, count: number, metrics: Record<string, unknown>, finalAttempt: boolean): CandidateQuery[] {
+  if (FORBIDDEN_RE.test(snapshot.current_query)) throw new PipelineError("SUGGESTIONS_CONTEXT_REJECTED");
+  try {
+    const valid = validateCandidates(items, snapshot, model, settings, "local_qwen", count);
+    Object.assign(metrics, { candidate_outcome: "validated", candidate_valid_count: valid.length });
+    return valid;
+  } catch (err) {
+    metrics.candidate_validation_error = err instanceof PipelineError ? err.message : "CANDIDATE_VALIDATION_FAILED";
+    const partial = collectValidCandidates(items, snapshot, model, settings, "local_qwen", count, new Set(), []);
+    metrics.candidate_valid_count = partial.length;
+    if (partial.length === count) {
+      metrics.candidate_outcome = "salvaged";
+      return partial;
+    }
+    if (!partial.length && !finalAttempt) throw new PipelineError("NO_VALID_SUGGESTION_SET");
+    const completed = completeCandidateFallback(snapshot, model, settings, count, new Set(), [], partial);
+    Object.assign(metrics, { candidate_outcome: "fallback_completed", candidate_fallback_count: completed.length - partial.length });
+    return completed;
+  }
 }

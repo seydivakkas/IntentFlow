@@ -66,6 +66,7 @@ export const ChatPage: React.FC = () => {
   } = useStudio();
 
   const [input, setInput] = useState("");
+  const [liveAnswer, setLiveAnswer] = useState<{ cid: string; query: string; text: string; committed: boolean } | null>(null);
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [newConsent, setNewConsent] = useState(lastConsent);
   const [fbPrompt, setFbPrompt] = useState<{ card: RankedSuggestionCard; rating: 1 | -1 } | null>(null);
@@ -188,13 +189,20 @@ export const ChatPage: React.FC = () => {
     setPreviewPrompt(null);
     setBusyState(true, `${mName} yanıt ve takip önerileri üretiyor...`);
     try {
-      await api.sendMessage(cid, queryToSend, newRequestKey(), imgs.length > 0 ? imgs : undefined);
+      setLiveAnswer({ cid, query: queryToSend, text: "", committed: false });
+      await api.sendMessageStreaming(cid, queryToSend, newRequestKey(), imgs.length > 0 ? imgs : undefined, (progress) => {
+        const committed = progress.event === "answer_ready";
+        setLiveAnswer({ cid, query: queryToSend, text: progress.text, committed });
+        if (committed) setBusyState(true, "Yanıt kaydedildi; takip önerileri hazırlanıyor...");
+      });
       setInput("");
       setAttachedImages([]);
       await refreshAll(cid);
     } catch (err) {
-      showToast(`Yanıt alınamadı: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+      showToast(`Yanıt akışı kesildi: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}. Yeniden göndermeden önce sohbeti kontrol edin.`);
+      await refreshAll(cid).catch(() => undefined);
     } finally {
+      setLiveAnswer(null);
       setBusyState(false);
     }
   };
@@ -433,11 +441,18 @@ export const ChatPage: React.FC = () => {
     setPreviewPrompt(null);
     setBusyState(true, "Öneri genişletiliyor ve yerel modelde çalıştırılıyor...");
     try {
-      await api.executeSuggestion(cid, card.id, newRequestKey());
+      setLiveAnswer({ cid, query: card.label, text: "", committed: false });
+      await api.executeSuggestionStreaming(cid, card.id, newRequestKey(), (progress) => {
+        const committed = progress.event === "answer_ready";
+        setLiveAnswer({ cid, query: card.label, text: progress.text, committed });
+        if (committed) setBusyState(true, "Yanıt kaydedildi; takip önerileri hazırlanıyor...");
+      });
       await refreshAll(cid);
     } catch (err) {
-      showToast(`Çalıştırma hatası: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+      showToast(`Çalıştırma akışı kesildi: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}. Sohbeti kontrol edin.`);
+      await refreshAll(cid).catch(() => undefined);
     } finally {
+      setLiveAnswer(null);
       setBusyState(false);
     }
   };
@@ -756,7 +771,7 @@ export const ChatPage: React.FC = () => {
             )}
 
             {/* v3 Suggestions Bar — always left-to-right cards directly below prompt/reply, configurable 1–5 */}
-            {latest && latest.status === "complete" && latest.suggestions.length > 0 && (
+            {!liveAnswer && latest && latest.status === "complete" && latest.suggestions.length > 0 && (
               <div className="if-panel if-stack">
                 {sugView === "hidden" ? (
                   <div className="if-between">
@@ -959,7 +974,7 @@ export const ChatPage: React.FC = () => {
               </div>
             )}
 
-            {latest && latest.status === "suggestions_failed" && (
+            {!liveAnswer && latest && latest.status === "suggestions_failed" && (
               <div className="if-alert-warn if-between">
                 <span>
                   Yanıt kaydedildi ancak {config?.NUM_SUGGESTIONS ?? 3} geçerli takip önerisi üretilemedi:{" "}
@@ -1012,6 +1027,17 @@ export const ChatPage: React.FC = () => {
                   >
                     Düzenlemeyi kapat
                   </button>
+                </div>
+              </div>
+            )}
+
+            {liveAnswer && liveAnswer.cid === cid && (
+              <div className="if-stack" aria-label="Canlı yanıt">
+                <div className="if-panel"><strong>Kullanıcı</strong><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{liveAnswer.query}</p></div>
+                <div className="if-panel">
+                  <strong>{mName}</strong>
+                  <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{liveAnswer.text || "İlk token bekleniyor..."}</p>
+                  <span className="if-muted" role="status">{liveAnswer.committed ? "Yanıt tamamlandı · öneriler hazırlanıyor" : "Yanıt akıyor"}</span>
                 </div>
               </div>
             )}

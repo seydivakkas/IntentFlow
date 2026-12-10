@@ -20,6 +20,7 @@ import {
 } from "../src/acpqe/contracts.js";
 import { expandPrompt } from "../src/acpqe/dynamicPromptExpansion.js";
 import { heuristicIntent, predictIntent } from "../src/acpqe/intentPrediction.js";
+import { generateFollowUp } from "../src/acpqe/followUp.js";
 import { generateCandidates, validateCandidates } from "../src/acpqe/nextQueryGeneration.js";
 import { ANSWER, EXPAND, FALLBACK, INTENT, REGISTRY, RETRY, SUGGESTIONS } from "../src/acpqe/templates.js";
 import { buildDefaultRuntimeConfig, loadBaseSettings } from "../src/config.js";
@@ -196,6 +197,42 @@ describe("M02–M06 Pipeline Modules", () => {
       0.6,
     );
     expect(low.source).toBe("heuristic");
+  });
+
+  it("joint M02/M03 returns three validated cards in one real runner invocation", async () => {
+    const model = makeFakeModel();
+    let calls = 0;
+    const result = await generateFollowUp(snap, model, defaultCfg, async (stage) => {
+      calls += 1;
+      expect(stage).toBe("follow_up");
+      return { text: JSON.stringify({
+        intent: { current: "clarify", next_intent: "practice", confidence: 0.85 },
+        candidates: [
+          { label: "Quicksort için adım adım örnek çöz", intent: "practice" },
+          { label: "Quicksort ile mergesort farklarını karşılaştır", intent: "compare" },
+          { label: "Quicksort en kötü durum sınır koşullarını incele", intent: "edge_cases" },
+        ],
+      }), metrics: { finish_reason: "stop" } };
+    }, 3);
+    expect(calls).toBe(1);
+    expect(result.intent.source).toBe("local_qwen");
+    expect(result.proposals).toHaveLength(3);
+  });
+
+  it("joint inference bounds invalid JSON retries and never admits unsafe model cards", async () => {
+    const model = makeFakeModel();
+    let calls = 0;
+    const result = await generateFollowUp(snap, model, defaultCfg, async () => {
+      calls += 1;
+      return { text: calls === 1 ? "invalid" : JSON.stringify({
+        intent: { current: "clarify", next_intent: "practice", confidence: 0.1 },
+        candidates: [{ label: "Run powershell terminal hack now", intent: "practice" }],
+      }), metrics: { finish_reason: "stop" } };
+    }, 3);
+    expect(calls).toBe(2);
+    expect(result.intent.source).toBe("heuristic");
+    expect(result.proposals).toHaveLength(3);
+    expect(result.proposals.every((c) => c.source.startsWith("contextual_fallback:"))).toBe(true);
   });
 
   it("M03 enforces exactly 3 distinct safe candidates and rejects forbidden content", async () => {

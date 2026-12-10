@@ -29,7 +29,7 @@ def report(db, since=None):
     groups = defaultdict(lambda: {"calls": 0, "times": defaultdict(list),
                                   "errors": Counter(), "outcomes": Counter(),
                                   "attempts": Counter()})
-    fields = ("latency_ms", "ollama_load_ms", "ollama_prefill_ms",
+    fields = ("latency_ms", "first_visible_token_ms", "ollama_load_ms", "ollama_prefill_ms",
               "ollama_decode_ms", "ollama_decode_tokens_per_second",
               "prompt_tokens", "completion_tokens")
     for config, stage, payload in db.execute(sql, args):

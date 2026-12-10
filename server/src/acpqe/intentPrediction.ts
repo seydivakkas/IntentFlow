@@ -115,46 +115,52 @@ export async function predictIntent(
       return base;
     }
     const value = strictJson(raw.text);
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      return base;
-    }
-    const rec = value as Record<string, unknown>;
-    const keys = Object.keys(rec).sort().join(",");
-    if (keys !== "confidence,current,next_intent") {
-      return base;
-    }
-    const cur = rec.current;
-    const nxt = rec.next_intent;
-    const conf = rec.confidence;
-    if (
-      typeof cur !== "string" ||
-      typeof nxt !== "string" ||
-      !INTENT_SET.has(cur) ||
-      !INTENT_SET.has(nxt) ||
-      typeof conf !== "number" ||
-      !Number.isFinite(conf) ||
-      conf < 0 ||
-      conf > 1
-    ) {
-      return base;
-    }
-    const thr = Math.max(0, Math.min(1, Number(threshold)));
-    if (conf < thr) {
-      return base;
-    }
-    return {
-      current: cur as IntentKey,
-      next_intent: nxt as IntentKey,
-      confidence: conf,
-      features: {
-        keyword_hits: base.features.keyword_hits,
-        threshold: thr,
-        score_is_calibrated_probability: false,
-      },
-      source: "local_qwen",
-      schema_version: SCHEMA_VERSION,
-    };
+    return validateIntentValue(snapshot, value, threshold);
   } catch {
     return base;
   }
+}
+
+/** Validate M02 data independently from the transport used to generate it. */
+export function validateIntentValue(snapshot: ContextSnapshot, value: unknown, threshold = 0.6): IntentResult {
+  const base = heuristicIntent(snapshot);
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return base;
+  }
+  const rec = value as Record<string, unknown>;
+  const keys = Object.keys(rec).sort().join(",");
+  if (keys !== "confidence,current,next_intent") {
+    return base;
+  }
+  const cur = rec.current;
+  const nxt = rec.next_intent;
+  const conf = rec.confidence;
+  if (
+    typeof cur !== "string" ||
+    typeof nxt !== "string" ||
+    !INTENT_SET.has(cur) ||
+    !INTENT_SET.has(nxt) ||
+    typeof conf !== "number" ||
+    !Number.isFinite(conf) ||
+    conf < 0 ||
+    conf > 1
+  ) {
+    return base;
+  }
+  const thr = Math.max(0, Math.min(1, Number(threshold)));
+  if (conf < thr) {
+    return base;
+  }
+  return {
+    current: cur as IntentKey,
+    next_intent: nxt as IntentKey,
+    confidence: conf,
+    features: {
+      keyword_hits: base.features.keyword_hits,
+      threshold: thr,
+      score_is_calibrated_probability: false,
+    },
+    source: "local_qwen",
+    schema_version: SCHEMA_VERSION,
+  };
 }
