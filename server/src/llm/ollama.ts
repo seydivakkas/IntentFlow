@@ -16,6 +16,7 @@ import { OllamaNdjson } from "./ollamaStream.js";
 import { outputBudget } from "./performanceProfiles.js";
 import { parseRunningModels } from "./runtimeTelemetry.js";
 import { cacheMetrics } from "./prefixCache.js";
+import { abortCode, checkAbort } from "./inferenceLifecycle.js";
 
 export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
@@ -28,8 +29,10 @@ function ollamaRequest(
   body?: Record<string, unknown>,
   timeoutMs = 300_000,
   onSnapshot?: (text: string) => void,
+  signal?:AbortSignal,
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
+    if(signal?.aborted){reject(new FoundationError(abortCode(signal)));return;}
     const payload = body !== undefined ? Buffer.from(JSON.stringify(body), "utf8") : null;
     const headers: Record<string, string | number> = {
       "Content-Type": "application/json",
@@ -91,10 +94,11 @@ function ollamaRequest(
       },
     );
 
-    req.on("timeout", () => {
-      req.destroy();
-      reject(new FoundationError("OLLAMA_UNAVAILABLE"));
-    });
+    const deadline=setTimeout(()=>{reject(new FoundationError("INFERENCE_TIMEOUT"));req.destroy();},timeoutMs);deadline.unref();
+    const onAbort=()=>{reject(new FoundationError(abortCode(signal!)));req.destroy();};
+    signal?.addEventListener("abort",onAbort,{once:true});
+    req.once("close",()=>{clearTimeout(deadline);signal?.removeEventListener("abort",onAbort);});
+    req.on("timeout",()=>{reject(new FoundationError("INFERENCE_TIMEOUT"));req.destroy();});
     req.on("error", () => {
       reject(new FoundationError("OLLAMA_UNAVAILABLE"));
     });
@@ -196,14 +200,13 @@ export class OllamaModel implements ModelAdapter {
     return fallbackTokenize(text);
   }
 
-  public async generate(
-    messages: ChatMessage[],
-    purpose: "answer" | "suggestions" | "expanded_prompt" = "answer",
-    onSnapshot?: (text: string) => void,
-  ): Promise<GenerationResult> {
+  public generate(messages:ChatMessage[],purpose:"answer"|"suggestions"|"expanded_prompt"="answer",signal?:AbortSignal):Promise<GenerationResult>{return this.generateInternal(messages,purpose,undefined,signal);}
+  private async generateInternal(messages:ChatMessage[],purpose:"answer"|"suggestions"|"expanded_prompt",onSnapshot?:(text:string)=>void,signal?:AbortSignal):Promise<GenerationResult>{
+    checkAbort(signal);
     if (!this.loaded && !(await this.verify())) {
       throw new FoundationError(this.loadError ?? "MODEL_NOT_LOADED");
     }
+    checkAbort(signal);
     const beforeBlocked = blockedAttempts();
     const rssBefore = process.memoryUsage().rss;
     const start = performance.now();
@@ -251,7 +254,8 @@ export class OllamaModel implements ModelAdapter {
     const data = await ollamaRequest("POST", "/api/chat", body, 300_000, onSnapshot ? (text) => {
       if (text && ttft === null) ttft = Number((performance.now() - start).toFixed(3));
       onSnapshot(text);
-    } : undefined);
+    } : undefined, signal);
+    checkAbort(signal);
     const elapsedMs = performance.now() - start;
     const rssAfter = process.memoryUsage().rss;
     const peakRss = Math.max(rssBefore, rssAfter);
@@ -325,8 +329,8 @@ export class OllamaModel implements ModelAdapter {
     return { text, metrics };
   }
 
-  public generateStreaming(messages: ChatMessage[], purpose: "answer" | "expanded_prompt", onSnapshot: (text: string) => void): Promise<GenerationResult> {
-    return this.generate(messages, purpose, onSnapshot);
+  public generateStreaming(messages: ChatMessage[], purpose: "answer" | "expanded_prompt", onSnapshot: (text: string) => void, signal?:AbortSignal): Promise<GenerationResult> {
+    return this.generateInternal(messages, purpose, onSnapshot, signal);
   }
 
   public close(): void {
@@ -338,6 +342,7 @@ const IMAGE_MODEL_RE = /(flux|z-image|sdxl|stable-diffusion|imagen|diffusion)/i;
 
 export async function generateOllamaImage(
   prompt: string,
+  signal?:AbortSignal,
 ): Promise<{ image_base64: string; model: string }> {
   const { available, models } = await listOllamaModels(3000);
   if (!available) {
@@ -351,7 +356,7 @@ export async function generateOllamaImage(
     "POST",
     "/api/generate",
     { model: imgModel.name, prompt: prompt.trim(), stream: false },
-    300_000,
+    300_000, undefined, signal,
   );
   const rawImg =
     typeof data.image === "string" && data.image.trim()
@@ -387,6 +392,7 @@ export async function getLocalSpeechStatus(): Promise<{ available: boolean; engi
 
 export async function transcribeLocalAudio(
   audioBase64: string,
+  signal?:AbortSignal,
 ): Promise<{ text: string; model: string }> {
   const cleanB64 = String(audioBase64 ?? "")
     .replace(/^data:audio\/[a-z0-9.+-]+;base64,/i, "")
@@ -407,7 +413,8 @@ export async function transcribeLocalAudio(
       bin === "whisper"
         ? [wavPath, "--language", "tr", "--output_format", "txt", "--output_dir", tmpDir, "--fp16", "False"]
         : ["-f", wavPath, "-l", "tr", "-otxt", "-of", path.join(tmpDir, "input")];
-    await execFileAsync(bin, args, { timeout: 90_000 });
+    checkAbort(signal);
+    await execFileAsync(bin, args, { timeout: 90_000, signal });
     const txtPath = path.join(tmpDir, "input.txt");
     const text = fs.existsSync(txtPath) ? fs.readFileSync(txtPath, "utf8").trim() : "";
     return { text, model: bin };

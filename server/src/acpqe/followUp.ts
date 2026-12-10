@@ -3,6 +3,7 @@ import type { RuntimeConfigData } from "../../../shared/types.js";
 import type { ModelAdapter, GenerationResult } from "../llm/types.js";
 import { INTENTS, PipelineError, strictJson, type ContextSnapshot, type IntentResult, type CandidateQuery } from "./contracts.js";
 import { heuristicIntent, validateIntentValue, type StageRunner } from "./intentPrediction.js";
+import { isStopCode } from "../llm/inferenceLifecycle.js";
 import { FORBIDDEN_RE, resolveJointCandidates } from "./nextQueryGeneration.js";
 
 export const JOINT_VERSION = "follow_up.v2";
@@ -53,6 +54,7 @@ export async function generateFollowUp(snapshot: ContextSnapshot, model: ModelAd
       const proposals = resolveJointCandidates(record.candidates, snapshot, model, cfg, count, raw.metrics, attempt === 2);
       return { intent, proposals };
     } catch (err) {
+      if(err instanceof Error&&(isStopCode(err.message)||["OLLAMA_UNAVAILABLE","OLLAMA_STREAM_INCOMPLETE","OLLAMA_API_ERROR"].includes(err.message)))throw err;
       if (raw) {
         raw.metrics.joint_error = err instanceof PipelineError ? err.message : "FOLLOW_UP_FAILED";
         raw.metrics.candidate_outcome = attempt === 1 ? "retry_required" : "validation_failed";
