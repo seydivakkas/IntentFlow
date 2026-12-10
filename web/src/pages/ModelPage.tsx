@@ -49,7 +49,7 @@ export const ModelPage: React.FC = () => {
   const fileSize = formatBytes(runtime?.model_file_bytes);
   const activePath = dash(runtime?.active_model_path ?? config.MODEL_PATH);
   const loadedState = config.model_loaded
-    ? "Yüklü ve hazır"
+    ? (config.MODEL_PROVIDER === "ollama" ? "Yerel kayıt doğrulandı; yerleşim Sistem ekranında" : "Yüklü ve hazır")
     : `Yüklü değil (${dash(config.model_error)})`;
 
   const applyModelPatch = async (patch: Record<string, unknown>, okMsg: string) => {
@@ -238,7 +238,7 @@ export const ModelPage: React.FC = () => {
         ) : (
           <div>
             <div className="if-between" style={{ fontSize: 12.5, marginBottom: 4 }}>
-              <label>GPU katmanları (N_GPU_LAYERS · -1: tüm katmanlar)</label>
+              <label>GPU katmanları (N_GPU_LAYERS · -1: Ollama otomatik)</label>
               <strong className="mono">{gpuLayers}</strong>
             </div>
             <input

@@ -8,6 +8,7 @@ import type {
   ConversationSummary,
   HealthResponse,
   ModelsRegistryResponse,
+  RuntimePerformanceResponse,
   PreviewResponse,
   TurnResponse,
 } from "@shared/types";
@@ -55,6 +56,49 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return parsed as T;
 }
 
+export type TurnProgress = { event: "answer_snapshot" | "answer_ready"; text: string };
+
+async function streamRequest(path: string, body: unknown, onProgress: (progress: TurnProgress) => void): Promise<TurnResponse> {
+  let response: Response;
+  try {
+    response = await fetch(path, { method: "POST", headers: {
+      "x-intentflow-client": "local", "Content-Type": "application/json", Accept: "text/event-stream",
+    }, body: JSON.stringify(body) });
+  } catch { throw new LocalApiError("LOCAL_API_UNREACHABLE", 0); }
+  if (!response.ok) {
+    const error = await response.json().catch(() => null) as Partial<ApiErrorBody> | null;
+    throw new LocalApiError(error?.error_code ?? "HTTP_" + response.status, response.status);
+  }
+  if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new LocalApiError("STREAM_PROTOCOL_ERROR", 0);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      total += value?.byteLength ?? 0;
+      if (total > 64 * 1024 * 1024) throw new LocalApiError("STREAM_RESPONSE_TOO_LARGE", 0);
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      let boundary: number;
+      while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const event = frame.split("\n").find((line) => line.startsWith("event: "))?.slice(7);
+        const data = frame.split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+        if (!event || data === undefined) continue;
+        const payload = JSON.parse(data);
+        if (event === "error") throw new LocalApiError(payload.error_code ?? "LOCAL_PIPELINE_ERROR", 0);
+        if (event === "done") return payload as TurnResponse;
+        if ((event === "answer_snapshot" || event === "answer_ready") && typeof payload.text === "string") {
+          onProgress({ event, text: payload.text });
+        }
+      }
+      if (done) throw new LocalApiError("STREAM_INCOMPLETE", 0);
+    }
+  } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+}
+
 export function newRequestKey(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -66,6 +110,7 @@ export const api = {
   config: () => request<ConfigView>("GET", "/v1/config"),
   updateConfig: (patch: Record<string, unknown>) => request<ConfigUpdateResult>("PUT", "/v1/config", patch),
   models: () => request<ModelsRegistryResponse>("GET", "/v1/models"),
+  runtimePerformance: () => request<RuntimePerformanceResponse>("GET", "/v1/runtime/performance"),
   listConversations: () => request<ConversationSummary[]>("GET", "/v1/conversations"),
   createConversation: (consent: boolean) =>
     request<{ id: string; consent: boolean; schema_version: number }>("POST", "/v1/conversations", { consent }),
@@ -76,6 +121,10 @@ export const api = {
       `/v1/conversations/${cid}/messages`,
       images && images.length > 0 ? { query, request_key, images } : { query, request_key },
     ),
+  sendMessageStreaming: (cid: string, query: string, request_key: string, images: string[] | undefined, onProgress: (progress: TurnProgress) => void) =>
+    streamRequest(`/v1/conversations/${cid}/messages/stream`, { query, request_key, ...(images?.length ? { images } : {}) }, onProgress),
+  executeSuggestionStreaming: (cid: string, sid: string, request_key: string, onProgress: (progress: TurnProgress) => void) =>
+    streamRequest(`/v1/conversations/${cid}/suggestions/${sid}/execute/stream`, { request_key }, onProgress),
   generateImage: (prompt: string) =>
     request<{ image_base64: string; model: string }>("POST", "/v1/images/generate", { prompt }),
   speechStatus: () => request<{ available: boolean; engine: string | null }>("GET", "/v1/speech/status"),

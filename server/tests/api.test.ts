@@ -62,7 +62,8 @@ function makeStubModel(configPath: string): ModelAdapter {
           { label: `Örnek ${callNum}: Birim test senaryolarını maddeler halinde yaz`, intent: "test_cases" },
         ];
         const filtered = pool.filter((item) => sys.includes(item.intent));
-        text = JSON.stringify(filtered.slice(0, needed));
+        const candidates = filtered.slice(0, needed);
+        text = JSON.stringify(sys.startsWith("follow_up.v1\n") ? { intent: { current: "clarify", next_intent: "practice", confidence: 0.85 }, candidates } : candidates);
       }
       return {
         text,
@@ -131,6 +132,54 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
     }
   });
 
+  it("streams a real observer sequence, persists before answer_ready and replays the same request without new inference", async () => {
+    const ws = createTempWorkspace();
+    cleanupDirs.push(ws.dir);
+    const model = makeStubModel(ws.configPath);
+    let streamCalls = 0;
+    model.generateStreaming = async (messages, purpose, onSnapshot) => {
+      streamCalls += 1;
+      onSnapshot("Yerel");
+      const result = await model.generate(messages, purpose);
+      onSnapshot(result.text);
+      return result;
+    };
+    const { app } = await createApp({ configPath: ws.configPath, port: PORT, modelOverride: model, skipAutoModel: true, skipOfflineGuard: true });
+    try {
+      const cid = (await app.inject({ method: "POST", url: "/v1/conversations", headers: localHeaders, payload: { consent: true } })).json().id;
+      const key = crypto.randomUUID().replace(/-/g, "");
+      const url = `/v1/conversations/${cid}/messages/stream`;
+      const payload = { query: "Merge sort nasıl çalışır?", request_key: key };
+      const denied = await app.inject({ method: "POST", url, headers: {host: localHeaders.host}, payload });
+      expect(denied.statusCode).toBe(403);
+      const res = await app.inject({ method: "POST", url, headers: localHeaders, payload });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toContain("text/event-stream");
+      const events = res.body.trim().split("\n\n").filter((f) => f.startsWith("event: ")).map((f) => {
+        const [event, data] = f.split("\n");
+        return { event: event.slice(7), data: JSON.parse(data.slice(6)) };
+      });
+      expect(events.map((e) => e.event)).toEqual(["start", "answer_snapshot", "answer_snapshot", "answer_ready", "done"]);
+      expect(events[1].data.text).toBe("Yerel");
+      const turn = events[4].data;
+      expect(turn.status).toBe("complete");
+      expect(turn.model_runs.map((run: {stage: string}) => run.stage)).toEqual(["answer", "follow_up"]);
+      expect(events[3].data.text).toBe(turn.messages[1].content);
+      expect(streamCalls).toBe(1);
+      const replay = await app.inject({ method: "POST", url, headers: localHeaders, payload });
+      expect(replay.body).toContain(turn.turn_id);
+      expect(replay.body).not.toContain("event: answer_snapshot");
+      expect(streamCalls).toBe(1);
+      const clicked = await app.inject({
+        method: "POST", url: `/v1/conversations/${cid}/suggestions/${turn.suggestions[0].id}/execute/stream`,
+        headers: localHeaders, payload: { request_key: crypto.randomUUID().replace(/-/g, "") },
+      });
+      expect(clicked.body).toContain("event: answer_ready");
+      expect(clicked.body).toContain("event: done");
+      expect(streamCalls).toBe(2);
+    } finally { await app.close(); }
+  });
+
   it("executes full 8-step ACPQE cycle, preview, refresh with pin, fidelity inject, config update, feedback, export & delete", async () => {
     const ws = createTempWorkspace();
     cleanupDirs.push(ws.dir);
@@ -170,6 +219,7 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(t1.status).toBe("complete");
       expect(t1.suggestions).toHaveLength(3);
       expect(t1.messages).toHaveLength(2);
+      expect(t1.model_runs.map((run: { stage: string }) => run.stage)).toEqual(["answer", "follow_up"]);
 
       // Idempotent retry returns same turn_id
       const turn1Replay = await app.inject({

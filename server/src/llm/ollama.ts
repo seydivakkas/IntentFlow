@@ -12,6 +12,9 @@ import { FoundationError } from "../acpqe/contracts.js";
 import { computeConfigHash } from "../config.js";
 import { blockedAttempts } from "../offline.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "./types.js";
+import { OllamaNdjson } from "./ollamaStream.js";
+import { outputBudget } from "./performanceProfiles.js";
+import { parseRunningModels } from "./runtimeTelemetry.js";
 
 export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
@@ -23,6 +26,7 @@ function ollamaRequest(
   reqPath: string,
   body?: Record<string, unknown>,
   timeoutMs = 300_000,
+  onSnapshot?: (text: string) => void,
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const payload = body !== undefined ? Buffer.from(JSON.stringify(body), "utf8") : null;
@@ -43,6 +47,18 @@ function ollamaRequest(
         timeout: timeoutMs,
       },
       (res) => {
+        res.on("error", () => reject(new FoundationError("OLLAMA_UNAVAILABLE")));
+        res.on("aborted", () => reject(new FoundationError("OLLAMA_STREAM_INCOMPLETE")));
+        if (onSnapshot && (res.statusCode ?? 500) < 400) {
+          const parser = new OllamaNdjson(onSnapshot);
+          res.on("data", (chunk: Buffer) => {
+            try { parser.push(chunk); } catch (err) { reject(err); req.destroy(); }
+          });
+          res.on("end", () => {
+            try { resolve(parser.finish()); } catch (err) { reject(err); }
+          });
+          return;
+        }
         const chunks: Buffer[] = [];
         let total = 0;
         res.on("data", (chunk: Buffer) => {
@@ -119,6 +135,14 @@ export async function listOllamaModels(
   }
 }
 
+export async function runningOllamaModels() {
+  try {
+    const data = await ollamaRequest("GET", "/api/ps", undefined, 2000);
+    if (!Array.isArray(data.models)) return {available:false, models:[]};
+    return {available:true,models:parseRunningModels(data)};
+  } catch { return {available:false,models:[]}; }
+}
+
 export function fallbackTokenize(text: string): number[] {
   const byteLen = Buffer.byteLength(String(text ?? ""), "utf8");
   if (byteLen === 0) return [];
@@ -174,6 +198,7 @@ export class OllamaModel implements ModelAdapter {
   public async generate(
     messages: ChatMessage[],
     purpose: "answer" | "suggestions" | "expanded_prompt" = "answer",
+    onSnapshot?: (text: string) => void,
   ): Promise<GenerationResult> {
     if (!this.loaded && !(await this.verify())) {
       throw new FoundationError(this.loadError ?? "MODEL_NOT_LOADED");
@@ -182,10 +207,8 @@ export class OllamaModel implements ModelAdapter {
     const rssBefore = process.memoryUsage().rss;
     const start = performance.now();
 
-    const limit =
-      purpose === "suggestions"
-        ? Math.floor(this.settings.MAX_SUGGESTION_TOKENS)
-        : Math.floor(this.settings.MAX_RESPONSE_TOKENS);
+    const budget = outputBudget(this.settings, purpose, messages, (s) => this.tokenize(s));
+    const limit = Math.floor(budget.limit);
 
     const options: Record<string, number> = {
       temperature:
@@ -216,12 +239,18 @@ export class OllamaModel implements ModelAdapter {
     const body = {
       model: this.modelName,
       messages: formattedMessages,
-      stream: false,
+      stream: Boolean(onSnapshot),
+      ...(purpose === "suggestions" && messages[0]?.content.startsWith("follow_up.v1\n") ? { format: "json" } : {}),
+      keep_alive: "30m",
       think: false,
       options,
     };
 
-    const data = await ollamaRequest("POST", "/api/chat", body, 300_000);
+    let ttft: number | null = null;
+    const data = await ollamaRequest("POST", "/api/chat", body, 300_000, onSnapshot ? (text) => {
+      if (text && ttft === null) ttft = Number((performance.now() - start).toFixed(3));
+      onSnapshot(text);
+    } : undefined);
     const elapsedMs = performance.now() - start;
     const rssAfter = process.memoryUsage().rss;
     const peakRss = Math.max(rssBefore, rssAfter);
@@ -256,6 +285,9 @@ export class OllamaModel implements ModelAdapter {
       throw new FoundationError("EXTERNAL_NETWORK_ATTEMPT");
     }
 
+    const durationMs = (value: unknown): number | null =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? Number((value / 1e6).toFixed(3)) : null;
+    const decodeMs = durationMs(data.eval_duration);
     const metrics: Record<string, unknown> = {
       provider: "ollama",
       model: this.modelName,
@@ -264,18 +296,35 @@ export class OllamaModel implements ModelAdapter {
       temperature: Number(this.settings.TEMPERATURE),
       top_p: Number(this.settings.TOP_P),
       max_tokens: limit,
+      estimated_input_tokens_profile: budget.estimated,
+      offload_policy: ngl < 0 ? "ollama_auto" : ngl === 0 ? "cpu_requested" : "manual_layers_requested",
       purpose,
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,
       total_tokens: promptTokens + completionTokens,
       latency_ms: Number(elapsedMs.toFixed(3)),
+      first_visible_token_ms: ttft,
+      streamed: Boolean(onSnapshot),
       tokens_per_second_end_to_end: tps,
+      ollama_total_ms: durationMs(data.total_duration),
+      ollama_load_ms: durationMs(data.load_duration),
+      ollama_prefill_ms: durationMs(data.prompt_eval_duration),
+      ollama_decode_ms: decodeMs,
+      ollama_decode_tokens_per_second: decodeMs !== null && decodeMs > 0 && typeof data.eval_count === "number"
+        ? Number((data.eval_count / (decodeMs / 1000)).toFixed(3)) : null,
+      requested_num_gpu: options.num_gpu ?? null,
+      requested_num_ctx: options.num_ctx,
+      requested_keep_alive: body.keep_alive,
       finish_reason: finishReason,
       peak_rss_bytes_sampled: peakRss,
       blocked_network_attempts: blockedDelta,
     };
 
     return { text, metrics };
+  }
+
+  public generateStreaming(messages: ChatMessage[], purpose: "answer" | "expanded_prompt", onSnapshot: (text: string) => void): Promise<GenerationResult> {
+    return this.generate(messages, purpose, onSnapshot);
   }
 
   public close(): void {

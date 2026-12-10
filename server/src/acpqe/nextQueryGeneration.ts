@@ -81,6 +81,7 @@ function collectValidCandidates(
     if (result.length >= maxCount) break;
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
+    if (Object.keys(rec).sort().join(",") !== "intent,label") continue;
     const rawLabel = rec.label;
     const intent = rec.intent;
     if (
@@ -233,7 +234,10 @@ export async function generateCandidates(
 
   let bestPartial: CandidateQuery[] = [];
 
+  const completeWithFallback = () => completeCandidateFallback(snapshot, model, settings, count, bannedIntents, bannedLabels, bestPartial);
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    let raw: Awaited<ReturnType<StageRunner>> | undefined;
     try {
       let system = fillLabels(SUGGESTIONS[1], allowedIntents);
       if (count !== 3) {
@@ -252,7 +256,7 @@ export async function generateCandidates(
             ? RETRY[1]
             : `Önceki biçim geçersizdi. Sadece tam ${count} nesneden oluşan, önceki soruyu tekrarlamayan geçerli JSON dizisi üret.`);
       }
-      const raw = await run(
+      raw = await run(
         "candidates",
         [
           { role: "system", content: system },
@@ -263,9 +267,14 @@ export async function generateCandidates(
       if (raw.metrics.finish_reason !== "stop") {
         throw new PipelineError("CANDIDATE_TRUNCATED");
       }
-      const parsed = strictJson(raw.text);
+      let parsed: unknown;
       try {
-        return validateCandidates(
+        parsed = strictJson(raw.text);
+      } catch {
+        throw new PipelineError("CANDIDATE_JSON_INVALID");
+      }
+      try {
+        const valid = validateCandidates(
           parsed,
           snapshot,
           model,
@@ -275,7 +284,10 @@ export async function generateCandidates(
           bannedIntents,
           bannedLabels,
         );
-      } catch {
+        Object.assign(raw.metrics, { candidate_attempt: attempt + 1, candidate_outcome: "validated", candidate_valid_count: valid.length });
+        return valid;
+      } catch (err) {
+        Object.assign(raw.metrics, { candidate_attempt: attempt + 1, candidate_validation_error: err instanceof PipelineError ? err.message : "CANDIDATE_VALIDATION_FAILED" });
         const salvaged = collectValidCandidates(
           parsed,
           snapshot,
@@ -286,18 +298,42 @@ export async function generateCandidates(
           bannedIntents,
           bannedLabels,
         );
+        raw.metrics.candidate_valid_count = salvaged.length;
         if (salvaged.length === count) {
+          raw.metrics.candidate_outcome = "salvaged";
           return salvaged;
         }
         if (salvaged.length > bestPartial.length) {
           bestPartial = salvaged;
         }
+        // Prefer a safe complete set over a redundant full inference. Keep retry
+        // for zero valid model cards or when deterministic completion cannot fill the set.
+        if (bestPartial.length > 0) {
+          try {
+            const completed = completeWithFallback();
+            raw.metrics.candidate_outcome = "fallback_completed";
+            raw.metrics.candidate_fallback_count = completed.length - bestPartial.length;
+            return completed;
+          } catch (fallbackError) {
+            if (!(fallbackError instanceof PipelineError) || fallbackError.message !== "NO_VALID_SUGGESTION_SET") throw fallbackError;
+          }
+        }
+        raw.metrics.candidate_outcome = attempt === 0 ? "retry_required" : "validation_failed";
       }
-    } catch {
+    } catch (err) {
+      if (raw) Object.assign(raw.metrics, {
+        candidate_attempt: attempt + 1,
+        candidate_validation_error: err instanceof PipelineError ? err.message : "CANDIDATE_PROCESSING_FAILED",
+        candidate_outcome: attempt === 0 ? "retry_required" : "validation_failed",
+      });
       continue;
     }
   }
 
+  return completeWithFallback();
+}
+
+function completeCandidateFallback(snapshot: ContextSnapshot, model: ModelAdapter, settings: RuntimeConfigData, count: number, bannedIntents: ReadonlySet<string>, bannedLabels: readonly string[], bestPartial: CandidateQuery[]): CandidateQuery[] {
   // Contextual Turkish fallback (cleanly strips nested fallback suffixes and excludes current query/answer)
   const topic = extractCleanTopic(snapshot.current_query);
   if (topic.length < 4 || FORBIDDEN_RE.test(topic)) {
@@ -353,4 +389,26 @@ export async function generateCandidates(
     throw new PipelineError("NO_VALID_SUGGESTION_SET");
   }
   return combined.slice(0, count);
+}
+
+/** M03 validation for the combined response. No model invocation here. */
+export function resolveJointCandidates(items: unknown, snapshot: ContextSnapshot, model: ModelAdapter, settings: RuntimeConfigData, count: number, metrics: Record<string, unknown>, finalAttempt: boolean): CandidateQuery[] {
+  if (FORBIDDEN_RE.test(snapshot.current_query)) throw new PipelineError("SUGGESTIONS_CONTEXT_REJECTED");
+  try {
+    const valid = validateCandidates(items, snapshot, model, settings, "local_qwen", count);
+    Object.assign(metrics, { candidate_outcome: "validated", candidate_valid_count: valid.length });
+    return valid;
+  } catch (err) {
+    metrics.candidate_validation_error = err instanceof PipelineError ? err.message : "CANDIDATE_VALIDATION_FAILED";
+    const partial = collectValidCandidates(items, snapshot, model, settings, "local_qwen", count, new Set(), []);
+    metrics.candidate_valid_count = partial.length;
+    if (partial.length === count) {
+      metrics.candidate_outcome = "salvaged";
+      return partial;
+    }
+    if (!partial.length && !finalAttempt) throw new PipelineError("NO_VALID_SUGGESTION_SET");
+    const completed = completeCandidateFallback(snapshot, model, settings, count, new Set(), [], partial);
+    Object.assign(metrics, { candidate_outcome: "fallback_completed", candidate_fallback_count: completed.length - partial.length });
+    return completed;
+  }
 }

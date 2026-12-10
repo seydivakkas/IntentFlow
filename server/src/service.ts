@@ -23,6 +23,7 @@ import {
   type RankedSuggestionCard,
   type RuntimeConfigData,
   type RuntimeStats,
+  type RuntimePerformanceResponse,
   type TurnResponse,
 } from "../../shared/types.js";
 import { normalizeWeights, rankSuggestions } from "./acpqe/adaptiveRanking.js";
@@ -40,7 +41,8 @@ import {
   type IntentResult,
 } from "./acpqe/contracts.js";
 import { expandPrompt } from "./acpqe/dynamicPromptExpansion.js";
-import { predictIntent, type StageRunner } from "./acpqe/intentPrediction.js";
+import type { StageRunner } from "./acpqe/intentPrediction.js";
+import { generateFollowUp } from "./acpqe/followUp.js";
 import { generateCandidates } from "./acpqe/nextQueryGeneration.js";
 import { ANSWER, EXPAND, REGISTRY } from "./acpqe/templates.js";
 import {
@@ -51,7 +53,9 @@ import {
 } from "./config.js";
 import { Database, nowIso, uid, type ConversationRow } from "./db.js";
 import { listLocalGgufFiles, LocalGgufModel } from "./llm/gguf.js";
-import { listOllamaModels, OllamaModel } from "./llm/ollama.js";
+import { listOllamaModels, OllamaModel, runningOllamaModels } from "./llm/ollama.js";
+import { activeProfile, estimatedTextTokens, performanceGroups, PROFILES } from "./llm/performanceProfiles.js";
+import { sampleNvidia } from "./llm/runtimeTelemetry.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "./llm/types.js";
 import { blockedAttempts } from "./offline.js";
 
@@ -474,14 +478,24 @@ export class Service {
       if (evictPair >= 0) {
         history.splice(evictPair, 2);
       } else {
+        if (this.model instanceof OllamaModel && activeProfile(this.runtimeCfg) !== "custom") throw new PipelineError("PROMPT_TOKEN_LIMIT");
         history.splice(0, 2);
       }
     }
-    return [
+    const build = (): ChatMessage[] => [
       { role: "system", content: ANSWER[1] },
       ...history.map((r) => ({ role: r.role, content: r.content })),
       images && images.length > 0 ? { role: "user", content: query, images } : { role: "user", content: query },
     ];
+    // Only explicit performance presets on actual Ollama text turns. Never truncate the current query.
+    if (this.model instanceof OllamaModel && activeProfile(this.runtimeCfg) !== "custom" && !images?.length) {
+      while (estimatedTextTokens(build(), (s) => this.model.tokenize(s)) > this.runtimeCfg.MAX_CONTEXT_TOKENS) {
+        const idx = history.findIndex((r, i) => i % 2 === 0 && i+1 < history.length && !pinnedSet.has(r.id) && !pinnedSet.has(history[i+1].id));
+        if (idx < 0) throw new PipelineError("PROMPT_TOKEN_LIMIT");
+        history.splice(idx, 2);
+      }
+    }
+    return build();
   }
 
   private findCandidate(
@@ -549,7 +563,11 @@ export class Service {
     cid: string,
     requestKey: string,
     opts: { query?: string; suggestionId?: string; images?: string[] },
+    observer?: { onSnapshot: (text: string) => void; onAnswerReady: (text: string) => void },
   ): Promise<TurnResponse> {
+    const notify = (fn: ((text: string) => void) | undefined, text: string) => {
+      try { fn?.(text); } catch { /* transport cannot corrupt persistence */ }
+    };
     const hasQuery = opts.query !== undefined;
     const hasSugg = opts.suggestionId !== undefined;
     if (hasQuery === hasSugg) {
@@ -644,10 +662,10 @@ export class Service {
       // Phase 2: Generate primary answer (outside SQLite write lock so reads remain fast)
       let answerResult: GenerationResult;
       try {
-        answerResult = await this.model.generate(
-          prep.promptMessages,
-          prep.expanded ? "expanded_prompt" : "answer",
-        );
+        const purpose = prep.expanded ? "expanded_prompt" : "answer";
+        answerResult = observer && this.model.generateStreaming
+          ? await this.model.generateStreaming(prep.promptMessages, purpose, (text) => notify(observer.onSnapshot, text))
+          : await this.model.generate(prep.promptMessages, purpose);
       } catch (err) {
         if (err instanceof FoundationError || err instanceof PipelineError) {
           throw new PipelineError(err.message);
@@ -707,7 +725,10 @@ export class Service {
         { write: true },
       );
 
-      // Phase 4: Run analysis stages (M01 -> M02 -> M03 -> M04)
+      // Answer is durable before notifying the client; suggestions follow separately.
+      notify(observer?.onAnswerReady, answerResult.text);
+
+      // Phase 4: M01 -> shared M02/M03 inference -> M04
       const stageRuns: Array<{ stage: string; result: GenerationResult }> = [];
       const stageErrors: Array<{ stage: string; error_code: string }> = [];
 
@@ -736,12 +757,10 @@ export class Service {
           pinnedMessageIds: prep.pinnedIds,
           intent: prep.priorIntent,
         });
-        intent = await predictIntent(snap, runStage, this.runtimeCfg.intent_threshold);
         const targetCount = Math.max(1, Math.min(5, this.runtimeCfg.NUM_SUGGESTIONS));
-        const proposals = await generateCandidates(snap, intent, this.model, this.runtimeCfg, runStage, {
-          style: this.runtimeCfg.suggestion_style,
-          count: targetCount,
-        });
+        const followUp = await generateFollowUp(snap, this.model, this.runtimeCfg, runStage, targetCount);
+        intent = followUp.intent;
+        const proposals = followUp.proposals;
         ranked = rankSuggestions(proposals, snap, intent, historyAfterAnswer.stats, {
           weights: this.runtimeCfg.ranking_weights,
           minObservations: this.runtimeCfg.min_observations,
@@ -1295,6 +1314,18 @@ export class Service {
         reload_error: reloadError,
       };
     });
+  }
+
+  public async runtimePerformance(): Promise<RuntimePerformanceResponse> {
+    const [running, gpus] = await Promise.all([runningOllamaModels(), sampleNvidia()]);
+    const cfg = this.runtimeCfg;
+    const rows = this.db.transaction(c => c.prepare("SELECT config_id,stage,metadata FROM model_runs ORDER BY rowid DESC LIMIT 2000").all() as {config_id:string;stage:string;metadata:string}[]);
+    return {
+      sampled_at: nowIso(), ollama_available:running.available, running:running.models, gpus,
+      profiles:structuredClone([...PROFILES]), active_profile:activeProfile(cfg),
+      active_config_id:this.configId, configured_vram_mib:cfg.MAX_VRAM_MIB,
+      groups:performanceGroups(rows), recorded_call_limit:2000,
+    };
   }
 
   public runtimeStats(): RuntimeStats {

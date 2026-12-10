@@ -18,5 +18,7 @@ export interface ModelAdapter {
   settings: RuntimeConfigData;
   tokenize(text: string, special?: boolean): number[];
   generate(messages: ChatMessage[], purpose?: "answer" | "suggestions" | "expanded_prompt"): Promise<GenerationResult>;
+  /** Optional native incremental answer snapshots (not synthetic replay). */
+  generateStreaming?(messages: ChatMessage[], purpose: "answer" | "expanded_prompt", onSnapshot: (text: string) => void): Promise<GenerationResult>;
   close(): void;
 }

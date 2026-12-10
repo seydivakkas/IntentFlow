@@ -20,6 +20,7 @@ import {
 } from "../src/acpqe/contracts.js";
 import { expandPrompt } from "../src/acpqe/dynamicPromptExpansion.js";
 import { heuristicIntent, predictIntent } from "../src/acpqe/intentPrediction.js";
+import { generateFollowUp } from "../src/acpqe/followUp.js";
 import { generateCandidates, validateCandidates } from "../src/acpqe/nextQueryGeneration.js";
 import { ANSWER, EXPAND, FALLBACK, INTENT, REGISTRY, RETRY, SUGGESTIONS } from "../src/acpqe/templates.js";
 import { buildDefaultRuntimeConfig, loadBaseSettings } from "../src/config.js";
@@ -198,6 +199,42 @@ describe("M02–M06 Pipeline Modules", () => {
     expect(low.source).toBe("heuristic");
   });
 
+  it("joint M02/M03 returns three validated cards in one real runner invocation", async () => {
+    const model = makeFakeModel();
+    let calls = 0;
+    const result = await generateFollowUp(snap, model, defaultCfg, async (stage) => {
+      calls += 1;
+      expect(stage).toBe("follow_up");
+      return { text: JSON.stringify({
+        intent: { current: "clarify", next_intent: "practice", confidence: 0.85 },
+        candidates: [
+          { label: "Quicksort için adım adım örnek çöz", intent: "practice" },
+          { label: "Quicksort ile mergesort farklarını karşılaştır", intent: "compare" },
+          { label: "Quicksort en kötü durum sınır koşullarını incele", intent: "edge_cases" },
+        ],
+      }), metrics: { finish_reason: "stop" } };
+    }, 3);
+    expect(calls).toBe(1);
+    expect(result.intent.source).toBe("local_qwen");
+    expect(result.proposals).toHaveLength(3);
+  });
+
+  it("joint inference bounds invalid JSON retries and never admits unsafe model cards", async () => {
+    const model = makeFakeModel();
+    let calls = 0;
+    const result = await generateFollowUp(snap, model, defaultCfg, async () => {
+      calls += 1;
+      return { text: calls === 1 ? "invalid" : JSON.stringify({
+        intent: { current: "clarify", next_intent: "practice", confidence: 0.1 },
+        candidates: [{ label: "Run powershell terminal hack now", intent: "practice" }],
+      }), metrics: { finish_reason: "stop" } };
+    }, 3);
+    expect(calls).toBe(2);
+    expect(result.intent.source).toBe("heuristic");
+    expect(result.proposals).toHaveLength(3);
+    expect(result.proposals.every((c) => c.source.startsWith("contextual_fallback:"))).toBe(true);
+  });
+
   it("M03 enforces exactly 3 distinct safe candidates and rejects forbidden content", async () => {
     const model = makeFakeModel();
     const intent: IntentResult = {
@@ -238,18 +275,20 @@ describe("M02–M06 Pipeline Modules", () => {
       current_query: "Bu planı bir sonraki projemde nasıl uygulayacağım konusunu daha açık anlat",
       answer: "Bir sonraki projenizde bu planı aşamalı olarak uygulayabilirsiniz.",
     };
+    let partialCalls = 0;
+    const partialMetrics: Record<string, unknown> = { finish_reason: "stop" };
     const fiveNonRepeating = await generateCandidates(
       repeatedSnap,
       intent,
       model,
       defaultCfg,
-      async () => ({
-        text: JSON.stringify([
+      async () => {
+        partialCalls += 1;
+        return { text: JSON.stringify([
           { label: repeatedSnap.current_query, intent: "clarify" },
           { label: "Bu planı üretim ortamında doğrulamak için test listesi çıkar", intent: "test_cases" },
-        ]),
-        metrics: { finish_reason: "stop" },
-      }),
+        ]), metrics: partialMetrics };
+      },
       { count: 5 },
     );
     expect(fiveNonRepeating).toHaveLength(5);
@@ -257,6 +296,21 @@ describe("M02–M06 Pipeline Modules", () => {
     expect(fiveNonRepeating.every((c) => c.label.toLowerCase() !== repeatedSnap.current_query.toLowerCase())).toBe(true);
     // The 1 valid LLM card should be preserved ("local_qwen") and the remaining 4 cleanly filled via contextual_fallback
     expect(fiveNonRepeating.some((c) => c.source === "local_qwen")).toBe(true);
+    expect(partialCalls).toBe(1);
+    expect(partialMetrics.candidate_validation_error).toBe("THREE_CANDIDATES_REQUIRED");
+    expect(partialMetrics.candidate_outcome).toBe("fallback_completed");
+    expect(partialMetrics.candidate_fallback_count).toBe(4);
+
+    let retryCalls = 0;
+    const failedMetrics: Record<string, unknown> = { finish_reason: "length" };
+    const retried = await generateCandidates(snap, intent, model, defaultCfg, async () => {
+      retryCalls += 1;
+      if (retryCalls === 1) return { text: "[", metrics: failedMetrics };
+      return { text: JSON.stringify(valid.map(({ label, intent }) => ({ label, intent }))), metrics: { finish_reason: "stop" } };
+    });
+    expect(retryCalls).toBe(2);
+    expect(failedMetrics.candidate_validation_error).toBe("CANDIDATE_TRUNCATED");
+    expect(retried).toHaveLength(3);
   });
 
   it("M04 ranks 3 candidates deterministically and M05 injects fidelity shield within token cap", () => {
