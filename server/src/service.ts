@@ -55,7 +55,9 @@ import { Database, nowIso, uid, type ConversationRow } from "./db.js";
 import { listLocalGgufFiles, LocalGgufModel } from "./llm/gguf.js";
 import { listOllamaModels, OllamaModel, runningOllamaModels } from "./llm/ollama.js";
 import { activeProfile, estimatedTextTokens, performanceGroups, PROFILES } from "./llm/performanceProfiles.js";
-import { sampleNvidia } from "./llm/runtimeTelemetry.js";
+import { sampleNvidia, sampleResources } from "./llm/runtimeTelemetry.js";
+import { JobRegistry, RETENTION, safeError } from "./llm/jobRegistry.js";
+import type { RuntimeJobKind, RuntimeJob, RuntimeDiagnostics } from "../../shared/types.js";
 import { SessionScheduler, InferenceQueue } from "./llm/inferenceQueue.js";
 import { TurnLifecycle, checkAbort, terminalState, abortCode } from "./llm/inferenceLifecycle.js";
 import { heuristicIntent } from "./acpqe/intentPrediction.js";
@@ -75,6 +77,26 @@ export class Service {
   private readonly sessions = new SessionScheduler(8, 32);
   private readonly inference = new InferenceQueue(8);
   private readonly lifecycles = new Map<string,TurnLifecycle>();
+  private readonly registry:JobRegistry;
+  private readonly activeJobs=new Map<string,TurnLifecycle>();
+  private openJob(kind:RuntimeJobKind,cid:string|null,key:string|null,hash:string|null,tid:string|null=null):{id:string;job:TurnLifecycle}{
+    if(this.closing)throw new PipelineError("SERVER_SHUTTING_DOWN");
+    const id=this.registry.create(kind,cid,key,hash,tid);
+    const job=new TurnLifecycle(cid??"",key??id,hash??"",600_000,status=>this.registry.update(id,status));
+    if(tid)job.restore(tid);
+    this.activeJobs.set(id,job);return {id,job};
+  }
+  private errorCode(err:unknown,job:TurnLifecycle):string{return job.signal.aborted?abortCode(job.signal):safeError(err instanceof PipelineError||err instanceof FoundationError?err.message:null)??"LOCAL_PIPELINE_ERROR";}
+  public async diagnostics():Promise<RuntimeDiagnostics>{
+    const resources=await sampleResources();const snapshot=this.registry.snapshot();
+    const jobs=snapshot.jobs.map(row=>{const live=this.activeJobs.get(row.id);if(!live)return row;const s=live.status;return {...row,state:s.state,cancel_requested:s.cancel_requested,error_code:safeError(s.error_code),turn_id:s.turn_id??row.turn_id,updated_at:s.updated_at};});
+    return {sampled_at:nowIso(),registry_degraded:this.registry.degraded,retention_terminal_jobs:RETENTION,jobs,events:snapshot.events,resources,queue:this.inference.stats,sessions:this.sessions.stats};
+  }
+  public cancelJob(id:string):RuntimeJob{
+    const row=this.registry.get(id);if(!row)throw new PipelineError("INFERENCE_NOT_FOUND");
+    const live=this.activeJobs.get(id);if(!live)return row;
+    live.cancel();const status=live.status;return {...row,state:status.state,cancel_requested:status.cancel_requested,error_code:safeError(status.error_code),updated_at:status.updated_at};
+  }
   private readonly shutdownController = new AbortController();
   private closing=false;
   private key(cid:string,key:string):string{return JSON.stringify([cid,key]);}
@@ -85,7 +107,7 @@ export class Service {
       this.db.conversation(c,cid);
       const row=c.prepare("SELECT id,status,error_code FROM turns WHERE conversation_id=? AND request_key=?").get(cid,key) as {id:string;status:string;error_code:string|null}|undefined;
       if(job){return {...job.status,...(job.terminal&&row?{result:this.buildTurnResponse(c,row.id)}:{})};}
-      if(!row)throw new PipelineError("INFERENCE_NOT_FOUND");
+      if(!row){const saved=this.registry.find(cid,key);if(!saved)throw new PipelineError("INFERENCE_NOT_FOUND");const j=saved.job;return {conversation_id:cid,request_key:key,state:j.state,answer_committed:false,turn_id:null,error_code:j.error_code,cancel_requested:j.cancel_requested,updated_at:j.updated_at};}
       return {conversation_id:cid,request_key:key,state:row.status==="processing"?"interrupted":row.status==="complete"?"completed":terminalState(row.error_code??"LOCAL_PIPELINE_ERROR"),answer_committed:true,turn_id:row.id,error_code:row.error_code,cancel_requested:false,updated_at:nowIso(),result:this.buildTurnResponse(c,row.id)};
     });
   }
@@ -97,7 +119,7 @@ export class Service {
   public beginShutdown():void {
     if(this.closing)return;this.closing=true;
     this.shutdownController.abort(new PipelineError("SERVER_SHUTTING_DOWN"));
-    for(const job of this.lifecycles.values())job.cancel("SERVER_SHUTTING_DOWN");
+    for(const job of this.activeJobs.values())job.cancel("SERVER_SHUTTING_DOWN");
     this.sessions.stop();this.inference.stop();
   }
   public async shutdown():Promise<void>{this.beginShutdown();await this.sessions.idle();this.close();}
@@ -116,9 +138,13 @@ export class Service {
     },signal);
   }
 
-  public runAuxiliary<T>(fn: (signal:AbortSignal) => Promise<T>): Promise<T> {
-    const signal=this.shutdownController.signal;
-    return this.sessions.runSession("aux:" + uid(), () => this.inference.run(()=>fn(signal),signal),signal);
+  public runAuxiliary<T>(kind:"image"|"speech",fn:(signal:AbortSignal)=>Promise<T>):Promise<T>{
+    const {id,job}=this.openJob(kind,null,null,null);
+    const promise=this.sessions.runSession("aux:"+id,async()=>{
+      checkAbort(job.signal);job.transition("preparing");job.transition("waiting_model");
+      return this.inference.run(async()=>{checkAbort(job.signal);job.transition("generating_answer");const result=await fn(job.signal);checkAbort(job.signal);return result;},job.signal);
+    },job.signal);
+    return promise.then(result=>{job.finish("completed");return result;}).catch(err=>{const code=this.errorCode(err,job);job.finish(terminalState(code),code);throw new PipelineError(code);}).finally(()=>this.activeJobs.delete(id));
   }
 
   constructor(db: Database, model: ModelAdapter, baseSettings: BaseSettings, root?: string) {
@@ -177,6 +203,7 @@ export class Service {
       },
       { write: true },
     );
+    this.registry=new JobRegistry(this.db);
   }
 
   public async initRuntimeModel(): Promise<void> {
@@ -639,14 +666,16 @@ export class Service {
     if(this.closing)throw new PipelineError("SERVER_SHUTTING_DOWN");
     const id=this.key(cid,requestKey);
     const previous=this.lifecycles.get(id);
-    if(previous){if(previous.hash!==requestHash)throw new PipelineError("IDEMPOTENCY_KEY_CONFLICT");if(previous.promise)return previous.promise;}
-    const job=new TurnLifecycle(cid,requestKey,requestHash);
+    if(previous){if(previous.hash!==requestHash)throw new PipelineError("IDEMPOTENCY_KEY_CONFLICT");if(!previous.terminal&&previous.promise)return previous.promise;}
+    const saved=this.registry.find(cid,requestKey);
+    if(saved){if(saved.hash!==requestHash)throw new PipelineError("IDEMPOTENCY_KEY_CONFLICT");const status=this.inferenceStatus(cid,requestKey);if(status.result)return status.result;throw new PipelineError(status.error_code??"INFERENCE_INTERRUPTED");}
+    const {id:registryId,job}=this.openJob(opts.suggestionId?"suggestion_execute":"chat",cid,requestKey,requestHash);
     this.lifecycles.set(id,job);this.pruneLifecycles();
     job.promise=this.runTurn(cid,requestKey,opts,requestHash,job,observer,notify).then(turn=>{
       job.restore(turn.turn_id);
       const code=turn.error_code;
       job.finish(code?terminalState(code):"completed",code);return turn;
-    }).catch(err=>{const code=job.signal.aborted?abortCode(job.signal):err instanceof Error?err.message:"LOCAL_PIPELINE_ERROR";job.finish(terminalState(code),code);throw new PipelineError(code);});
+    }).catch(err=>{const code=this.errorCode(err,job);job.finish(terminalState(code),code);throw new PipelineError(code);}).finally(()=>this.activeJobs.delete(registryId));
     return job.promise;
   }
 
@@ -958,7 +987,9 @@ export class Service {
       preserveExisting?: boolean;
     } = {},
   ): Promise<TurnResponse> {
-    return this.sessions.runSession("conversation:" + cid, async () => {
+    const {id,job}=this.openJob("suggestion_refresh",cid,null,null,tid);
+    const promise=this.sessions.runSession("conversation:" + cid, async () => {
+      checkAbort(job.signal);job.transition("preparing");
       const prep = this.db.transaction(
         (c) => {
           const convo = this.db.conversation(c, cid);
@@ -1091,7 +1122,7 @@ export class Service {
       const stageRuns: Array<{ stage: string; result: GenerationResult }> = [];
       const runStage: StageRunner = async (stage, rows, purpose) => {
         try {
-          const result = await this.generateQueued(rows, purpose);
+          const result = await this.generateQueued(rows, purpose, undefined, job);
           stageRuns.push({ stage, result });
           return result;
         } catch (err) {
@@ -1111,6 +1142,7 @@ export class Service {
         count: needed,
       });
 
+      checkAbort(job.signal);
       const combined = [...prep.kept, ...newProposals];
       const keptIds = new Set(prep.kept.map((k) => k.id));
       const ranked = rankSuggestions(combined, prep.snap, prep.intentObj, prep.stats, {
@@ -1176,7 +1208,8 @@ export class Service {
         },
         { write: true },
       );
-    });
+    },job.signal);
+    return promise.then(result=>{job.finish("completed");return result;}).catch(err=>{const code=this.errorCode(err,job);job.finish(terminalState(code),code);throw new PipelineError(code);}).finally(()=>this.activeJobs.delete(id));
   }
 
   public async feedback(
@@ -1273,6 +1306,7 @@ export class Service {
         },
         { write: true, enforceBudget: false },
       );
+      for(const [id,job] of this.lifecycles)if(job.cid===cid&&job.terminal)this.lifecycles.delete(id);
       const c = this.db.connect();
       try {
         c.exec("PRAGMA wal_checkpoint(TRUNCATE)");
