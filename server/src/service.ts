@@ -74,7 +74,7 @@ export class Service {
 
   private generateQueued(messages: ChatMessage[], purpose: "answer" | "suggestions" | "expanded_prompt", onSnapshot?: (text: string) => void): Promise<GenerationResult> {
     return this.inference.run(async wait => {
-      const result = onSnapshot && this.model.generateStreaming
+      const result = purpose !== "suggestions" && onSnapshot && this.model.generateStreaming
         ? await this.model.generateStreaming(messages, purpose, onSnapshot)
         : await this.model.generate(messages, purpose);
       result.metrics.inference_queue_wait_ms = Number(wait.toFixed(3));
