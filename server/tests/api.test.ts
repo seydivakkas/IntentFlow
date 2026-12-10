@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import {JobRegistry} from "../src/llm/jobRegistry.js";
+import {digest,canonicalJson} from "../src/acpqe/contracts.js";
 import dns from "node:dns";
 import fs from "node:fs";
 import http from "node:http";
@@ -183,6 +185,51 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       await service.deleteConversation(a);
       expect(service.get(b).latest?.turn_id).toBe(tb.turn_id);
     } finally { release(); await app.close(); }
+  });
+
+  it("persists a cancelled auxiliary job, exports redacted events and recovers its registry on restart",async()=>{
+    const ws=createTempWorkspace();cleanupDirs.push(ws.dir);
+    const opts={configPath:ws.configPath,port:PORT,modelOverride:makeStubModel(ws.configPath),skipAutoModel:true,skipOfflineGuard:true};
+    const first=await createApp(opts);
+    let entered!:()=>void;const started=new Promise<void>(r=>{entered=r;});
+    let id="";
+    try{
+      const task=first.service.runAuxiliary("speech",async signal=>{entered();await new Promise<void>((_,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener("abort",()=>reject(signal.reason),{once:true});});return "never";});
+      const failure=expect(task).rejects.toThrow("INFERENCE_CANCELLED");await started;
+      const view=await first.app.inject({method:"GET",url:"/v1/runtime/diagnostics",headers:localHeaders});
+      expect(view.statusCode).toBe(200);const job=view.json().jobs.find((j:{kind:string})=>j.kind==="speech");id=job.id;
+      expect(job.state).toBe("generating_answer");expect(view.body).not.toContain("input_hash");
+      const stopped=await first.app.inject({method:"POST",url:`/v1/runtime/jobs/${id}/cancel`,headers:localHeaders,payload:{}});
+      expect(stopped.statusCode).toBe(200);await failure;
+      const csv=await first.app.inject({method:"GET",url:"/v1/runtime/diagnostics/export/csv",headers:localHeaders});
+      expect(csv.statusCode).toBe(200);expect(csv.body).toContain("INFERENCE_CANCELLED");
+      expect(csv.body).not.toContain("input_hash");
+    }finally{await first.app.close();}
+    const second=await createApp({...opts,modelOverride:makeStubModel(ws.configPath)});
+    try{const data=await second.service.diagnostics();expect(data.jobs.find(j=>j.id===id)?.state).toBe("cancelled");expect(data.events.some(e=>e.job_id===id&&e.state==="cancelled")).toBe(true);}
+    finally{await second.app.close();}
+  });
+
+  it("recovers pre-answer interrupted job without rerunning the same request",async()=>{
+    const ws=createTempWorkspace();cleanupDirs.push(ws.dir);
+    const opts={configPath:ws.configPath,port:PORT,modelOverride:makeStubModel(ws.configPath),skipAutoModel:true,skipOfflineGuard:true};
+    const first=await createApp(opts);let cid="",key=crypto.randomUUID().replace(/-/g,"");
+    const query="Merge sort nedir?";
+    try{
+      cid=(await first.service.create(false)).id;
+      // Fixture simulates a process loss after registry admission but before an answer exists.
+      const registry=new JobRegistry(first.service.db);
+      registry.create("chat",cid,key,digest(canonicalJson({query,suggestion_id:null})));
+    }finally{await first.app.close();}
+    const model=makeStubModel(ws.configPath);let calls=0;const original=model.generate.bind(model);model.generate=async(...args)=>{calls++;return original(...args);};
+    const second=await createApp({...opts,modelOverride:model});
+    try{
+      expect(second.service.inferenceStatus(cid,key).state).toBe("interrupted");
+      await expect(second.service.turn(cid,key,{query})).rejects.toThrow("INFERENCE_INTERRUPTED");
+      expect(calls).toBe(0);expect(second.service.get(cid).messages).toHaveLength(0);
+      await second.service.deleteConversation(cid);
+      expect((await second.service.diagnostics()).jobs.some(j=>j.conversation_id===cid)).toBe(false);
+    }finally{await second.app.close();}
   });
 
   it("cancels an active answer and queued turn without persisting partial messages",async()=>{

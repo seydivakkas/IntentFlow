@@ -21,7 +21,7 @@ export function parseNvidiaSmi(stdout: string): GpuObservation[] {
   return stdout.trim().split(/\r?\n/).flatMap(line=>{
     const parts=line.split(",").map(x=>x.trim());
     if (![4,5].includes(parts.length) || !parts[0] || parts.slice(1,4).some(v=>!/^\d+(?:\.\d+)?$/.test(v))) return [];
-    const [total,used,free]=parts.slice(1).map(Number);
+    const [total,used,free]=parts.slice(1,4).map(Number);
     if (total<=0 || used>total || free>total) return [];
     const util=parts[4]!==undefined&&/^\d+(?:\.\d+)?$/.test(parts[4])?Number(parts[4]):null;
     return [{name:parts[0],total_mib:total,used_mib:used,free_mib:free,...(parts.length===5?{utilization_pct:util!==null&&util<=100?util:null}:{})}];

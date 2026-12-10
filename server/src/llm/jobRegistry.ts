@@ -8,7 +8,7 @@ type Row=Omit<RuntimeJob,"cancel_requested">&{cancel_requested:number;input_hash
 const fields="id,kind,conversation_id,request_key,turn_id,state,cancel_requested,error_code,created_at,updated_at";
 function publicRow(row:Row):RuntimeJob{const {input_hash,...rest}=row;return {...rest,cancel_requested:Boolean(row.cancel_requested)};}
 export function diagnosticCsv(events:RuntimeJobEvent[]):string {
- const escape=(v:unknown)=>'"'+String(v??"").replace(/"/g,'""')+'"';
+ const escape=(v:unknown)=>{const raw=String(v??"");const safe=/^[=+\-@\t\r]/.test(raw)?"\u0027"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"';};
  return ["id,job_id,state,cancel_requested,error_code,at",...events.map(e=>[e.id,e.job_id,e.state,e.cancel_requested,e.error_code,e.at].map(escape).join(","))].join("\r\n")+"\r\n";
 }
 /** Additive Studio tables; do not alter the shared migration checksum or user_version. */
