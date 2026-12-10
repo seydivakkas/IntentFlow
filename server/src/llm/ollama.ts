@@ -217,6 +217,7 @@ export class OllamaModel implements ModelAdapter {
       model: this.modelName,
       messages: formattedMessages,
       stream: false,
+      keep_alive: "30m",
       think: false,
       options,
     };
@@ -256,6 +257,9 @@ export class OllamaModel implements ModelAdapter {
       throw new FoundationError("EXTERNAL_NETWORK_ATTEMPT");
     }
 
+    const durationMs = (value: unknown): number | null =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? Number((value / 1e6).toFixed(3)) : null;
+    const decodeMs = durationMs(data.eval_duration);
     const metrics: Record<string, unknown> = {
       provider: "ollama",
       model: this.modelName,
@@ -270,6 +274,15 @@ export class OllamaModel implements ModelAdapter {
       total_tokens: promptTokens + completionTokens,
       latency_ms: Number(elapsedMs.toFixed(3)),
       tokens_per_second_end_to_end: tps,
+      ollama_total_ms: durationMs(data.total_duration),
+      ollama_load_ms: durationMs(data.load_duration),
+      ollama_prefill_ms: durationMs(data.prompt_eval_duration),
+      ollama_decode_ms: decodeMs,
+      ollama_decode_tokens_per_second: decodeMs !== null && decodeMs > 0 && typeof data.eval_count === "number"
+        ? Number((data.eval_count / (decodeMs / 1000)).toFixed(3)) : null,
+      requested_num_gpu: options.num_gpu ?? null,
+      requested_num_ctx: options.num_ctx,
+      requested_keep_alive: body.keep_alive,
       finish_reason: finishReason,
       peak_rss_bytes_sampled: peakRss,
       blocked_network_attempts: blockedDelta,

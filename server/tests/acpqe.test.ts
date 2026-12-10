@@ -238,18 +238,20 @@ describe("M02–M06 Pipeline Modules", () => {
       current_query: "Bu planı bir sonraki projemde nasıl uygulayacağım konusunu daha açık anlat",
       answer: "Bir sonraki projenizde bu planı aşamalı olarak uygulayabilirsiniz.",
     };
+    let partialCalls = 0;
+    const partialMetrics: Record<string, unknown> = { finish_reason: "stop" };
     const fiveNonRepeating = await generateCandidates(
       repeatedSnap,
       intent,
       model,
       defaultCfg,
-      async () => ({
-        text: JSON.stringify([
+      async () => {
+        partialCalls += 1;
+        return { text: JSON.stringify([
           { label: repeatedSnap.current_query, intent: "clarify" },
           { label: "Bu planı üretim ortamında doğrulamak için test listesi çıkar", intent: "test_cases" },
-        ]),
-        metrics: { finish_reason: "stop" },
-      }),
+        ]), metrics: partialMetrics };
+      },
       { count: 5 },
     );
     expect(fiveNonRepeating).toHaveLength(5);
@@ -257,6 +259,21 @@ describe("M02–M06 Pipeline Modules", () => {
     expect(fiveNonRepeating.every((c) => c.label.toLowerCase() !== repeatedSnap.current_query.toLowerCase())).toBe(true);
     // The 1 valid LLM card should be preserved ("local_qwen") and the remaining 4 cleanly filled via contextual_fallback
     expect(fiveNonRepeating.some((c) => c.source === "local_qwen")).toBe(true);
+    expect(partialCalls).toBe(1);
+    expect(partialMetrics.candidate_validation_error).toBe("THREE_CANDIDATES_REQUIRED");
+    expect(partialMetrics.candidate_outcome).toBe("fallback_completed");
+    expect(partialMetrics.candidate_fallback_count).toBe(4);
+
+    let retryCalls = 0;
+    const failedMetrics: Record<string, unknown> = { finish_reason: "length" };
+    const retried = await generateCandidates(snap, intent, model, defaultCfg, async () => {
+      retryCalls += 1;
+      if (retryCalls === 1) return { text: "[", metrics: failedMetrics };
+      return { text: JSON.stringify(valid.map(({ label, intent }) => ({ label, intent }))), metrics: { finish_reason: "stop" } };
+    });
+    expect(retryCalls).toBe(2);
+    expect(failedMetrics.candidate_validation_error).toBe("CANDIDATE_TRUNCATED");
+    expect(retried).toHaveLength(3);
   });
 
   it("M04 ranks 3 candidates deterministically and M05 injects fidelity shield within token cap", () => {
