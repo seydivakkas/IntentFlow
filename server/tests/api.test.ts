@@ -63,7 +63,7 @@ function makeStubModel(configPath: string): ModelAdapter {
         ];
         const filtered = pool.filter((item) => sys.includes(item.intent));
         const candidates = filtered.slice(0, needed);
-        text = JSON.stringify(sys.startsWith("follow_up.v1\n") ? { intent: { current: "clarify", next_intent: "practice", confidence: 0.85 }, candidates } : candidates);
+        text = JSON.stringify((sys.startsWith("follow_up.v1\n") || sys.startsWith("follow_up.v2\n")) ? { intent: { current: "clarify", next_intent: "practice", confidence: 0.85 }, candidates } : candidates);
       }
       return {
         text,
@@ -292,6 +292,9 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(refreshRes.statusCode).toBe(200);
       const refreshed = refreshRes.json();
       expect(refreshed.suggestions).toHaveLength(3);
+      expect(refreshed.suggestion_preferences.style).toBe("Akademik");
+      const globalAfterRefresh = (await app.inject({method:"GET",url:"/v1/config",headers:localHeaders})).json();
+      expect(globalAfterRefresh.suggestion_style).not.toBe("Akademik");
       expect(refreshed.suggestions.some((s: { id: string }) => s.id === firstSuggId)).toBe(true);
 
       // 6b. Expand suggestion count from 3 -> 5 (preserving existing 3) and shrink 5 -> 2 instantaneously
@@ -310,6 +313,8 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(expand5Res.statusCode).toBe(200);
       const expanded5 = expand5Res.json();
       expect(expanded5.suggestions).toHaveLength(5);
+      expect(expanded5.suggestion_preferences.count).toBe(5);
+      expect((await app.inject({method:"GET",url:"/v1/config",headers:localHeaders})).json().NUM_SUGGESTIONS).toBe(3);
       expect(expanded5.suggestions.map((s: { rank: number }) => s.rank)).toEqual([1, 2, 3, 4, 5]);
       expect(expanded5.suggestions.some((s: { id: string }) => s.id === firstSuggId)).toBe(true);
 

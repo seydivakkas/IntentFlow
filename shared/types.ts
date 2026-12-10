@@ -304,6 +304,7 @@ export interface TurnResponse {
   suggestions: RankedSuggestionCard[];
   expanded_prompt: ExpandedPromptPayload | null;
   model_runs: ModelRunRecord[];
+  suggestion_preferences?: {style: SuggestionStyle; count: number} | null;
 }
 
 export interface ConversationDetail {
@@ -449,7 +450,7 @@ export interface RuntimeProfile { id: PerformanceProfileId; patch: PerformancePa
 export interface RunningModelObservation { name: string; size_bytes: number | null; vram_bytes: number | null; gpu_memory_pct: number | null; context_length: number | null }
 export interface GpuObservation { name: string; total_mib: number; used_mib: number; free_mib: number }
 export interface SampleSummary { n: number; median: number | null; p95: number | null }
-export interface PerformanceGroup { config_id: string; provider: string; model: string; stage: string; calls: number; latency: SampleSummary; ttft: SampleSummary; decode: SampleSummary }
+export interface PerformanceGroup { config_id: string; provider: string; model: string; stage: string; calls: number; latency: SampleSummary; ttft: SampleSummary; decode: SampleSummary; queue_wait: SampleSummary; cache_hit_pct: SampleSummary; cached_tokens: SampleSummary; prefill: SampleSummary }
 export interface RuntimePerformanceResponse {
   sampled_at: string;
   ollama_available: boolean;
@@ -461,4 +462,6 @@ export interface RuntimePerformanceResponse {
   configured_vram_mib: number;
   groups: PerformanceGroup[];
   recorded_call_limit: number;
+  scheduler: {active_sessions:number;waiting_sessions:number;exclusive_active:boolean;exclusive_waiting:number;max_active_sessions:number;max_pending:number};
+  inference_queue: {active:number;waiting:number;concurrency:number;max_pending:number;completed:number;failed:number;rejected:number};
 }

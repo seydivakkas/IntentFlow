@@ -56,21 +56,9 @@ import { listLocalGgufFiles, LocalGgufModel } from "./llm/gguf.js";
 import { listOllamaModels, OllamaModel, runningOllamaModels } from "./llm/ollama.js";
 import { activeProfile, estimatedTextTokens, performanceGroups, PROFILES } from "./llm/performanceProfiles.js";
 import { sampleNvidia } from "./llm/runtimeTelemetry.js";
+import { SessionScheduler, InferenceQueue } from "./llm/inferenceQueue.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "./llm/types.js";
 import { blockedAttempts } from "./offline.js";
-
-class AsyncMutex {
-  private chain: Promise<void> = Promise.resolve();
-
-  public run<T>(fn: () => Promise<T> | T): Promise<T> {
-    const next = this.chain.then(() => fn());
-    this.chain = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
-  }
-}
 
 export class Service {
   public readonly db: Database;
@@ -81,7 +69,22 @@ export class Service {
   private readonly defaults: RuntimeConfigData;
   public runtimeCfg: RuntimeConfigData;
   public configId: string;
-  private readonly mutex = new AsyncMutex();
+  private readonly sessions = new SessionScheduler(8, 32);
+  private readonly inference = new InferenceQueue(8);
+
+  private generateQueued(messages: ChatMessage[], purpose: "answer" | "suggestions" | "expanded_prompt", onSnapshot?: (text: string) => void): Promise<GenerationResult> {
+    return this.inference.run(async wait => {
+      const result = onSnapshot && this.model.generateStreaming
+        ? await this.model.generateStreaming(messages, purpose, onSnapshot)
+        : await this.model.generate(messages, purpose);
+      result.metrics.inference_queue_wait_ms = Number(wait.toFixed(3));
+      return result;
+    });
+  }
+
+  public runAuxiliary<T>(fn: () => Promise<T>): Promise<T> {
+    return this.sessions.runSession("aux:" + uid(), () => this.inference.run(fn));
+  }
 
   constructor(db: Database, model: ModelAdapter, baseSettings: BaseSettings, root?: string) {
     this.db = db;
@@ -154,7 +157,7 @@ export class Service {
   }
 
   public async attachOllama(modelName: string, persist = false): Promise<OllamaModel> {
-    return this.mutex.run(async () => {
+    return this.sessions.runExclusive(async () => {
       this.runtimeCfg.MODEL_PROVIDER = "ollama";
       this.runtimeCfg.OLLAMA_MODEL = modelName;
       this.configId = computeConfigHash(this.runtimeCfg);
@@ -182,7 +185,7 @@ export class Service {
   }
 
   public async create(consent: boolean): Promise<{ id: string; consent: boolean; schema_version: number }> {
-    return this.mutex.run(() =>
+    return this.sessions.runSession("create:" + uid(), () =>
       this.db.transaction(
         (c) => {
           const cid = uid();
@@ -269,8 +272,10 @@ export class Service {
       metadata: JSON.parse(String(r.metadata)) as Record<string, unknown>,
     }));
 
+    const preferences = this.turnPreferences(c, tid);
     return {
       schema_version: SCHEMA_VERSION,
+      suggestion_preferences: preferences,
       conversation_id: String(turn.conversation_id),
       turn_id: tid,
       status: String(turn.status) as TurnResponse["status"],
@@ -280,6 +285,16 @@ export class Service {
       expanded_prompt: promptRow ? (JSON.parse(promptRow.payload) as ExpandedPrompt) : null,
       model_runs: runs,
     };
+  }
+
+  private turnPreferences(c: DatabaseSync, tid: string): {style: RuntimeConfigData["suggestion_style"]; count: number} | null {
+    const row = c.prepare("SELECT redacted_payload FROM audit_logs WHERE correlation_id=? AND event_type='turn_suggestion_preferences' ORDER BY rowid DESC LIMIT 1").get(tid) as {redacted_payload:string} | undefined;
+    if (!row) return null;
+    try {
+      const p = JSON.parse(row.redacted_payload) as {style:RuntimeConfigData["suggestion_style"];count:number};
+      if (VALID_SUGGESTION_STYLES.includes(p.style) && Number.isInteger(p.count) && p.count >= 1 && p.count <= 5) return p;
+    } catch { /* older or malformed audit */ }
+    return null;
   }
 
   public get(cid: string): ConversationDetail {
@@ -303,11 +318,12 @@ export class Service {
     result: GenerationResult,
     messageId: string | null = null,
     expandedId: string | null = null,
+    effectiveConfigId: string = this.configId,
   ): void {
     c.prepare("INSERT INTO model_runs VALUES(?,?,?,?,?,?,?,?,?)").run(
       uid(),
       tid,
-      this.configId,
+      effectiveConfigId,
       stage,
       messageId,
       expandedId,
@@ -385,7 +401,7 @@ export class Service {
     mid: string,
     pinned: boolean,
   ): Promise<{ conversation_id: string; pinned_message_ids: string[] }> {
-    return this.mutex.run(() =>
+    return this.sessions.runSession("conversation:" + cid, () =>
       this.db.transaction(
         (c) => {
           this.db.conversation(c, cid);
@@ -414,7 +430,7 @@ export class Service {
     if (!clean || clean.length > 200) throw new PipelineError("INVALID_FIDELITY_TERM");
     if (action !== "add" && action !== "remove") throw new PipelineError("INVALID_FIDELITY_ACTION");
 
-    return this.mutex.run(() =>
+    return this.sessions.runSession("conversation:" + cid, () =>
       this.db.transaction(
         (c) => {
           this.db.conversation(c, cid);
@@ -585,7 +601,7 @@ export class Service {
       canonicalJson({ query: opts.query ?? null, suggestion_id: opts.suggestionId ?? null }),
     );
 
-    return this.mutex.run(async () => {
+    return this.sessions.runSession("conversation:" + cid, async () => {
       // Phase 1: Validate idempotency, prepare prompt & context
       const prep = this.db.transaction((c) => {
         const convo = this.db.conversation(c, cid);
@@ -663,9 +679,7 @@ export class Service {
       let answerResult: GenerationResult;
       try {
         const purpose = prep.expanded ? "expanded_prompt" : "answer";
-        answerResult = observer && this.model.generateStreaming
-          ? await this.model.generateStreaming(prep.promptMessages, purpose, (text) => notify(observer.onSnapshot, text))
-          : await this.model.generate(prep.promptMessages, purpose);
+        answerResult = await this.generateQueued(prep.promptMessages, purpose, observer ? (text) => notify(observer.onSnapshot, text) : undefined);
       } catch (err) {
         if (err instanceof FoundationError || err instanceof PipelineError) {
           throw new PipelineError(err.message);
@@ -717,6 +731,7 @@ export class Service {
             nowIso(),
           );
           this.logRun(c, tid, "answer", answerResult, assistantId, expandedId);
+          this.db.audit(c, tid, "turn_suggestion_preferences", {style:this.runtimeCfg.suggestion_style,count:this.runtimeCfg.NUM_SUGGESTIONS});
           return {
             rows: this.db.history(c, cid, 100),
             stats: this.behaviorStats(c, cid, prep.convo),
@@ -734,7 +749,7 @@ export class Service {
 
       const runStage: StageRunner = async (stage, rows, purpose) => {
         try {
-          const result = await this.model.generate(rows, purpose);
+          const result = await this.generateQueued(rows, purpose);
           stageRuns.push({ stage, result });
           return result;
         } catch (err) {
@@ -885,7 +900,7 @@ export class Service {
       preserveExisting?: boolean;
     } = {},
   ): Promise<TurnResponse> {
-    return this.mutex.run(async () => {
+    return this.sessions.runSession("conversation:" + cid, async () => {
       const prep = this.db.transaction(
         (c) => {
           const convo = this.db.conversation(c, cid);
@@ -897,32 +912,14 @@ export class Service {
           ) {
             throw new PipelineError("STALE_SUGGESTION");
           }
-          let cfgChanged = false;
-          if (opts.style !== undefined) {
-            if (!VALID_SUGGESTION_STYLES.includes(opts.style as RuntimeConfigData["suggestion_style"])) {
-              throw new PipelineError("INVALID_SUGGESTION_STYLE");
-            }
-            this.runtimeCfg.suggestion_style = opts.style as RuntimeConfigData["suggestion_style"];
-            cfgChanged = true;
-          }
-          if (opts.count !== undefined) {
-            if (!Number.isInteger(opts.count) || opts.count < 1 || opts.count > 5) {
-              throw new PipelineError("INVALID_SUGGESTION_COUNT");
-            }
-            this.runtimeCfg.NUM_SUGGESTIONS = opts.count;
-            cfgChanged = true;
-          }
-          if (cfgChanged) {
-            this.configId = computeConfigHash(this.runtimeCfg);
-            c.prepare("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)").run(
-              this.configId,
-              this.configId,
-              canonicalJson(this.runtimeCfg),
-            );
-            this.db.audit(c, uid(), "runtime_config_updated", this.runtimeCfg);
-          }
-
-          const targetCount = Math.max(1, Math.min(5, this.runtimeCfg.NUM_SUGGESTIONS));
+          const previous = this.turnPreferences(c, tid);
+          const cfg = mergeValidatedConfig(this.runtimeCfg, {
+            suggestion_style: opts.style ?? previous?.style ?? this.runtimeCfg.suggestion_style,
+            NUM_SUGGESTIONS: opts.count ?? previous?.count ?? this.runtimeCfg.NUM_SUGGESTIONS,
+          });
+          const effectiveConfigId = computeConfigHash(cfg);
+          c.prepare("INSERT OR IGNORE INTO config_snapshots VALUES(?,?,?)").run(effectiveConfigId, effectiveConfigId, canonicalJson(cfg));
+          const targetCount = Math.max(1, Math.min(5, cfg.NUM_SUGGESTIONS));
           const snapRow = c.prepare("SELECT id, payload FROM context_snapshots WHERE turn_id=?").get(tid) as
             | { id: string; payload: string }
             | undefined;
@@ -964,10 +961,10 @@ export class Service {
           if (kept.length >= targetCount) {
             const trimmed = kept.slice(0, targetCount);
             const reRanked = rankSuggestions(trimmed, snap, intentObj, stats, {
-              weights: this.runtimeCfg.ranking_weights,
-              minObservations: this.runtimeCfg.min_observations,
-              smoothing: this.runtimeCfg.smoothing,
-              style: this.runtimeCfg.suggestion_style,
+              weights: cfg.ranking_weights,
+              minObservations: cfg.min_observations,
+              smoothing: cfg.smoothing,
+              style: cfg.suggestion_style,
               pinnedIds: pinnedSet,
             });
             c.exec("SAVEPOINT trim_candidates");
@@ -992,11 +989,14 @@ export class Service {
               c.exec("RELEASE trim_candidates");
               throw e;
             }
+            this.db.audit(c, tid, "turn_suggestion_preferences", {style:cfg.suggestion_style,count:targetCount});
             return { done: this.buildTurnResponse(c, tid) };
           }
 
           return {
             done: null,
+            cfg,
+            effectiveConfigId,
             convo,
             predId: predRow.id,
             snap,
@@ -1020,7 +1020,7 @@ export class Service {
       const stageRuns: Array<{ stage: string; result: GenerationResult }> = [];
       const runStage: StageRunner = async (stage, rows, purpose) => {
         try {
-          const result = await this.model.generate(rows, purpose);
+          const result = await this.generateQueued(rows, purpose);
           stageRuns.push({ stage, result });
           return result;
         } catch (err) {
@@ -1033,8 +1033,8 @@ export class Service {
         }
       };
 
-      const newProposals = await generateCandidates(prep.snap, prep.intentObj, this.model, this.runtimeCfg, runStage, {
-        style: this.runtimeCfg.suggestion_style,
+      const newProposals = await generateCandidates(prep.snap, prep.intentObj, this.model, prep.cfg, runStage, {
+        style: prep.cfg.suggestion_style,
         excludeIntents: banIntents,
         excludeLabels: banLabels,
         count: needed,
@@ -1043,17 +1043,19 @@ export class Service {
       const combined = [...prep.kept, ...newProposals];
       const keptIds = new Set(prep.kept.map((k) => k.id));
       const ranked = rankSuggestions(combined, prep.snap, prep.intentObj, prep.stats, {
-        weights: this.runtimeCfg.ranking_weights,
-        minObservations: this.runtimeCfg.min_observations,
-        smoothing: this.runtimeCfg.smoothing,
-        style: this.runtimeCfg.suggestion_style,
+        weights: prep.cfg.ranking_weights,
+        minObservations: prep.cfg.min_observations,
+        smoothing: prep.cfg.smoothing,
+        style: prep.cfg.suggestion_style,
         pinnedIds: prep.userPinnedSet,
       });
 
       return this.db.transaction(
         (c) => {
           for (const sr of stageRuns) {
-            this.logRun(c, tid, sr.stage, sr.result);
+            // Model options are protected by the config barrier; record the effective turn-local override separately.
+            sr.result.metrics.effective_config_hash = prep.effectiveConfigId;
+            this.logRun(c, tid, sr.stage, sr.result, null, null, prep.effectiveConfigId);
           }
           c.exec("SAVEPOINT refresh_candidates");
           try {
@@ -1094,6 +1096,7 @@ export class Service {
             c.exec("RELEASE refresh_candidates");
             throw e;
           }
+          this.db.audit(c, tid, "turn_suggestion_preferences", {style:prep.cfg.suggestion_style,count:prep.targetCount});
           this.db.audit(c, tid, "suggestions_refreshed", {
             kept: prep.kept.length,
             generated: newProposals.length,
@@ -1113,7 +1116,7 @@ export class Service {
     if (rating !== 1 && rating !== -1) {
       throw new PipelineError("INVALID_FEEDBACK_RATING");
     }
-    return this.mutex.run(() =>
+    return this.sessions.runSession("conversation:" + cid, () =>
       this.db.transaction(
         (c) => {
           const convo = this.db.conversation(c, cid);
@@ -1142,7 +1145,7 @@ export class Service {
     cid: string,
     consent?: boolean | null,
   ): Promise<{ learning_epoch: number; consent: boolean; prior_events_archived: boolean }> {
-    return this.mutex.run(() =>
+    return this.sessions.runSession("conversation:" + cid, () =>
       this.db.transaction(
         (c) => {
           const convo = this.db.conversation(c, cid);
@@ -1190,7 +1193,7 @@ export class Service {
   }
 
   public async deleteConversation(cid: string): Promise<{ deleted: boolean }> {
-    return this.mutex.run(() => {
+    return this.sessions.runSession("conversation:" + cid, () => {
       this.db.transaction(
         (c) => {
           this.db.conversation(c, cid);
@@ -1246,7 +1249,7 @@ export class Service {
   }
 
   public async updateConfig(patch: Record<string, unknown>): Promise<ConfigUpdateResult> {
-    return this.mutex.run(async () => {
+    return this.sessions.runExclusive(async () => {
       const before = structuredClone(this.runtimeCfg);
       const updated = mergeValidatedConfig(this.runtimeCfg, patch);
       const newHash = computeConfigHash(updated);
@@ -1325,6 +1328,7 @@ export class Service {
       profiles:structuredClone([...PROFILES]), active_profile:activeProfile(cfg),
       active_config_id:this.configId, configured_vram_mib:cfg.MAX_VRAM_MIB,
       groups:performanceGroups(rows), recorded_call_limit:2000,
+      scheduler:this.sessions.stats, inference_queue:this.inference.stats,
     };
   }
 
