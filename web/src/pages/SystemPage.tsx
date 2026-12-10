@@ -1,4 +1,5 @@
 import React from "react";
+import { RuntimeControlCenter } from "../components/RuntimeControlCenter";
 import { RuntimePerformancePanel } from "../components/RuntimePerformancePanel";
 import { useStudio } from "../context/StudioContext";
 import { backendMode, dash, formatBytes, mib, modelDisplayName } from "../lib/format";
@@ -41,6 +42,7 @@ export const SystemPage: React.FC = () => {
 
   return (
     <div className="if-stack">
+      <RuntimeControlCenter />
       <RuntimePerformancePanel />
       <div className="if-tiles">
         <div className="if-tile">

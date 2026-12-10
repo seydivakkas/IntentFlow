@@ -18,13 +18,13 @@ export class TurnLifecycle {
  private timer:ReturnType<typeof setTimeout>;
  private updated=new Date().toISOString();
  promise?:Promise<TurnResponse>;
- constructor(readonly cid:string,readonly key:string,readonly hash:string,timeoutMs=600_000){this.timer=setTimeout(()=>this.cancel("INFERENCE_TIMEOUT"),timeoutMs);this.timer.unref();}
+ constructor(readonly cid:string,readonly key:string,readonly hash:string,timeoutMs=600_000,private readonly onChange?:(status:InferenceStatus)=>void){this.timer=setTimeout(()=>this.cancel("INFERENCE_TIMEOUT"),timeoutMs);this.timer.unref();}
  get signal(){return this.controller.signal;}
  get terminal(){return terminal.has(this.state);}
  get status():InferenceStatus{return {conversation_id:this.cid,request_key:this.key,state:this.state,answer_committed:this.turnId!==null,turn_id:this.turnId,error_code:this.error,cancel_requested:this.signal.aborted,updated_at:this.updated};}
- transition(next:InferenceState):void{if(next===this.state)return;if(this.terminal||(!terminal.has(next)&&!allowed[this.state].includes(next)))throw new PipelineError("INVALID_INFERENCE_TRANSITION");this.state=next;this.updated=new Date().toISOString();}
+ transition(next:InferenceState):void{if(next===this.state)return;if(this.terminal||(!terminal.has(next)&&!allowed[this.state].includes(next)))throw new PipelineError("INVALID_INFERENCE_TRANSITION");this.state=next;this.updated=new Date().toISOString();this.onChange?.(this.status);}
  commit(id:string):void{this.turnId=id;this.transition("answer_committed");}
  restore(id:string):void{this.turnId=id;}
- cancel(code="INFERENCE_CANCELLED"):boolean{if(this.terminal||this.signal.aborted)return false;this.controller.abort(new PipelineError(code));this.updated=new Date().toISOString();return true;}
+ cancel(code="INFERENCE_CANCELLED"):boolean{if(this.terminal||this.signal.aborted)return false;this.controller.abort(new PipelineError(code));this.updated=new Date().toISOString();this.onChange?.(this.status);return true;}
  finish(next:InferenceState,code:string|null=null):void{if(this.terminal)return;this.error=code;this.transition(next);clearTimeout(this.timer);}
 }

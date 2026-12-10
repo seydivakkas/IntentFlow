@@ -17,6 +17,7 @@ import { generateOllamaImage, getLocalSpeechStatus, transcribeLocalAudio } from 
 import type { ModelAdapter } from "./llm/types.js";
 import { installOfflineGuard } from "./offline.js";
 import { Service } from "./service.js";
+import { diagnosticCsv } from "./llm/jobRegistry.js";
 
 const HEX32 = /^[0-9a-f]{32}$/;
 
@@ -331,6 +332,15 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
 
   app.get("/v1/models", async () => service.listLocalModels());
   app.get("/v1/runtime/performance", async () => service.runtimePerformance());
+  app.get("/v1/runtime/diagnostics",async()=>service.diagnostics());
+  app.post<{Params:{id:string}}>("/v1/runtime/jobs/:id/cancel",async req=>{if(!HEX32.test(req.params.id))throw new PipelineError("INVALID_INFERENCE_KEY");return service.cancelJob(req.params.id);});
+  app.get<{Params:{format:string}}>("/v1/runtime/diagnostics/export/:format",async(req,reply)=>{
+    const format=req.params.format;if(format!=="json"&&format!=="csv")throw new PipelineError("INVALID_EXPORT_FORMAT");
+    const data=await service.diagnostics();
+    reply.header("Content-Disposition",`attachment; filename="intentflow-diagnostics.${format}"`);
+    if(format==="csv")return reply.type("text/csv; charset=utf-8").send(diagnosticCsv(data.events));
+    return reply.type("application/json").send(data);
+  });
 
   app.get<{Params:{cid:string;key:string}}>("/v1/conversations/:cid/inference/:key",async req=>{
     if(!HEX32.test(req.params.cid)||!HEX32.test(req.params.key))throw new PipelineError("INVALID_INFERENCE_KEY");return service.inferenceStatus(req.params.cid,req.params.key);
@@ -403,14 +413,14 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
 
   app.post("/v1/images/generate", async (req) => {
     const body = parseBody(ImageGenSchema, req.body);
-    return service.runAuxiliary(signal => generateOllamaImage(body.prompt,signal));
+    return service.runAuxiliary("image",signal => generateOllamaImage(body.prompt,signal));
   });
 
   app.get("/v1/speech/status", async () => getLocalSpeechStatus());
 
   app.post("/v1/speech/transcribe", async (req) => {
     const body = parseBody(SpeechTranscribeSchema, req.body);
-    return service.runAuxiliary(signal => transcribeLocalAudio(body.audio_base64,signal));
+    return service.runAuxiliary("speech",signal => transcribeLocalAudio(body.audio_base64,signal));
   });
 
   app.post<{ Params: { cid: string; sid: string } }>(
