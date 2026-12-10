@@ -17,8 +17,8 @@ export interface ModelAdapter {
   loadMetrics: LoadMetrics | null;
   settings: RuntimeConfigData;
   tokenize(text: string, special?: boolean): number[];
-  generate(messages: ChatMessage[], purpose?: "answer" | "suggestions" | "expanded_prompt"): Promise<GenerationResult>;
+  generate(messages: ChatMessage[], purpose?: "answer" | "suggestions" | "expanded_prompt", signal?: AbortSignal): Promise<GenerationResult>;
   /** Optional native incremental answer snapshots (not synthetic replay). */
-  generateStreaming?(messages: ChatMessage[], purpose: "answer" | "expanded_prompt", onSnapshot: (text: string) => void): Promise<GenerationResult>;
+  generateStreaming?(messages: ChatMessage[], purpose: "answer" | "expanded_prompt", onSnapshot: (text: string) => void, signal?: AbortSignal): Promise<GenerationResult>;
   close(): void;
 }
