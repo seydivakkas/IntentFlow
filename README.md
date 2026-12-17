@@ -8,6 +8,12 @@ IntentFlow — An offline, adaptive, context-aware predictive query engine for s
 
 **Tek problem:** Kullanıcıların sürekli yeni ve kapsamlı promptlar yazması. Ürün, bir yanıt sonrasında üç takip önerisi üretir; seçilen öneriyi genişletir ve yerel modelde çalıştırır.
 
+### Canlı Demo Önizlemesi (`P01`–`P08`)
+
+> **Bilgilendirme:** AR-GE SÜRECİ DEVAM EDİYOR.. GÖRSELLER BİR ÖNCEKİ SÜRÜME AİT OLABİLİR.
+
+![IntentFlow Studio Canlı Demo](docs/presentation/images/intentflow_demo.gif)
+
 ## Sabit kapsam
 Qwen3.5-2B, Python + FastAPI, SQLite, Streamlit; tamamen yerel çalışma, ücretli API ve fine-tuning yok. Altı çekirdek modül. Başarılı turda tam üç öneri. Diğer projelere bağımlılık yok.
 
