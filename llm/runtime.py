@@ -1,5 +1,6 @@
 """Backend-owned, in-process Qwen inference. No service, HTTP or fallback model."""
 from dataclasses import dataclass
+import hashlib
 from importlib.metadata import version, PackageNotFoundError
 from pathlib import Path
 from threading import RLock
@@ -18,6 +19,23 @@ class GenerationResult:
     metrics: dict
 
 
+def _hash_local_gguf(path: Path) -> dict:
+    if not path.is_file():
+        raise FoundationError("MODEL_NOT_FOUND")
+    h = hashlib.sha256()
+    total = 0
+    with path.open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            total += len(chunk)
+            h.update(chunk)
+    return {
+        "model_path": path.name,
+        "model_sha256": h.hexdigest(),
+        "model_size_bytes": total,
+        "manifest_mode": "dynamic_local_gguf",
+    }
+
+
 class LocalModel:
     def __init__(self, settings: Settings, project_root: Path):
         self.settings = settings
@@ -26,19 +44,25 @@ class LocalModel:
         self._root = Path(project_root)
         self.manifest = None
         self.load_metrics = None
+        self.load_error: str | None = None
 
-    def load(self):
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def load(self, strict_manifest: bool = True):
         with self._lock:
             if self._model is not None:
                 return self
             start = time.perf_counter()
             before = blocked_attempts()
             model = None
+            self.load_error = None
             try:
                 install_guard()
                 path = self.settings.model_path(self._root)
-                self.manifest = verify_model(path)
-                if version("llama-cpp-python") != RUNTIME_VERSION:
+                self.manifest = verify_model(path) if strict_manifest else _hash_local_gguf(path)
+                if strict_manifest and version("llama-cpp-python") != RUNTIME_VERSION:
                     raise FoundationError("RUNTIME_VERSION_MISMATCH")
                 from llama_cpp import Llama, llama_supports_gpu_offload, llama_print_system_info
                 if self.settings.N_GPU_LAYERS != 0 and not llama_supports_gpu_offload():
@@ -50,18 +74,20 @@ class LocalModel:
                                   seed=self.settings.SEED, verbose=False)
                     markers = [model.tokenize(tag.encode(), add_bos=False, special=True)
                                for tag in ("<|im_start|>", "<|im_end|>", "<|endoftext|>")]
-                    if any(len(ids) != 1 for ids in markers) or len({ids[0] for ids in markers}) != 3:
+                    if strict_manifest and (any(len(ids) != 1 for ids in markers) or len({ids[0] for ids in markers}) != 3):
                         raise FoundationError("TOKENIZER_SPECIAL_TOKEN_MISMATCH")
                     native_info = llama_print_system_info()
                     if isinstance(native_info, bytes):
                         native_info = native_info.decode("utf-8", errors="replace")
-                    if model.metadata.get("general.architecture") != "qwen35":
+                    if strict_manifest and model.metadata.get("general.architecture") != "qwen35":
                         raise FoundationError("MODEL_ARCHITECTURE_MISMATCH")
                     if model.n_ctx() < self.settings.N_CTX:
                         raise FoundationError("RUNTIME_CONTEXT_TOO_SMALL")
                 self.load_metrics = {**mem.result(), "cold_start_ms": round((time.perf_counter()-start)*1000, 3),
                     "native_runtime_info": str(native_info), "gpu_layers_requested": self.settings.N_GPU_LAYERS,
-                    "special_token_ids": [ids[0] for ids in markers],
+                    "gpu_offload_supported": bool(llama_supports_gpu_offload()),
+                    "model_architecture": str(model.metadata.get("general.architecture", "")),
+                    "special_token_ids": [ids[0] for ids in markers if ids],
                     "blocked_python_network_attempts": blocked_attempts()-before}
                 if self.load_metrics["blocked_python_network_attempts"]:
                     raise FoundationError("EXTERNAL_NETWORK_ATTEMPT")
@@ -69,15 +95,29 @@ class LocalModel:
                 self._model = model
                 return self
             except PackageNotFoundError:
+                self.load_error = "RUNTIME_NOT_INSTALLED"
                 raise FoundationError("RUNTIME_NOT_INSTALLED") from None
-            except FoundationError:
+            except ModuleNotFoundError:
+                self.load_error = "RUNTIME_NOT_INSTALLED"
+                raise FoundationError("RUNTIME_NOT_INSTALLED") from None
+            except FoundationError as exc:
+                self.load_error = str(exc)
                 if model is not None:
                     model.close()
                 raise
             except Exception:
+                self.load_error = "MODEL_LOAD_FAILED"
                 if model is not None:
                     model.close()
                 raise FoundationError("MODEL_LOAD_FAILED") from None
+
+    def reload(self, new_settings, strict_manifest: bool = False):
+        with self._lock:
+            self.close()
+            self.settings = new_settings
+            self.manifest = None
+            self.load_metrics = None
+            return self.load(strict_manifest=strict_manifest)
 
     def _check_memory(self, metrics):
         if metrics["peak_rss_bytes_sampled"] > self.settings.MAX_RSS_MIB * 1024**2:

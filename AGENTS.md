@@ -11,6 +11,6 @@
 8. STATUS.md'de yalnızca kanıtla desteklenen durumu öner; sahibin onayı/merge ve gerçek kabul ayrı durumlardır. Otomatik merge veya release yok. PC ajanı docs/PC-AGENT-ACCEPTANCE.md dosyasını izler.
 
 ## Bağlayıcı kararlar
-Repo IntentFlow; akademik ad ACPQE-2B. Tek model Qwen3.5-2B. Altı modül, tam üç öneri. Python/FastAPI, SQLite, Streamlit. Dış ağ, ücretli API, tool calling, otonom ajan, fine-tuning, diğer proje bağımlılığı yasak. Üretim sistemindeki ajan yasağı, bu depoyu geliştiren kodlama ajanlarının PR çalışmasını yasaklamaz.
+Repo IntentFlow; akademik ad ACPQE-2B. Tek model Qwen3.5-2B. Altı modül, tam üç öneri. Python/FastAPI, SQLite, Streamlit (ve ADR 0007 uyarınca Node.js/React Studio). Dış ağ, ücretli API, sınırsız otonom ajan, fine-tuning, diğer proje bağımlılığı yasak; ADR 0008 uyarınca yalnızca salt okunur/deterministik sınırlı yerel araç çağırma (`tools`) izinlidir. Üretim sistemindeki otonom ajan yasağı, bu depoyu geliştiren kodlama ajanlarının PR çalışmasını yasaklamaz.
 Ajanlar kapsam belgesini sessizce değiştiremez. Çelişki varsa ADR önerisi ve sahip onayı gerekir.
 Model ağırlıklarını, SQLite kullanıcı verisini, logları, gizli bilgileri veya büyük binary dosyaları commit etme.
