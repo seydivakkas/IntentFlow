@@ -42,9 +42,11 @@ async function main(): Promise<void> {
     webDistDir: path.join(root, "web", "dist"),
   });
 
+  let stopping=false;
   const shutdown = async (): Promise<void> => {
-    await app.close();
-    process.exit(0);
+    if(stopping)return;stopping=true;service.beginShutdown();
+    const watchdog=setTimeout(()=>{console.error("Studio shutdown deadline exceeded; recovery on restart");process.exit(1);},15_000);watchdog.unref();
+    try{await app.close();clearTimeout(watchdog);process.exitCode=0;}catch{clearTimeout(watchdog);process.exitCode=1;}
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

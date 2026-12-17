@@ -185,6 +185,57 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
     } finally { release(); await app.close(); }
   });
 
+  it("cancels an active answer and queued turn without persisting partial messages",async()=>{
+    const ws=createTempWorkspace();cleanupDirs.push(ws.dir);
+    const model=makeStubModel(ws.configPath);const original=model.generate.bind(model);
+    let entered!:()=>void;const started=new Promise<void>(r=>{entered=r;});
+    let calls=0;
+    model.generate=async(messages,purpose,signal)=>{
+      if(++calls===1){entered();await new Promise<void>((_,reject)=>{if(signal?.aborted)reject(signal.reason);else signal?.addEventListener("abort",()=>reject(signal.reason),{once:true});});}
+      return original(messages,purpose);
+    };
+    const {app,service}=await createApp({configPath:ws.configPath,port:PORT,modelOverride:model,skipAutoModel:true,skipOfflineGuard:true});
+    try{
+      const a=(await service.create(false)).id,b=(await service.create(false)).id;
+      const ka=crypto.randomUUID().replace(/-/g,""),kb=crypto.randomUUID().replace(/-/g,"");
+      const first=service.turn(a,ka,{query:"Merge sort?"});const firstError=expect(first).rejects.toThrow("INFERENCE_CANCELLED");
+      await started;
+      const second=service.turn(b,kb,{query:"Quick sort?"});const secondError=expect(second).rejects.toThrow("INFERENCE_CANCELLED");
+      await new Promise(r=>setImmediate(r));
+      const cancelled=await app.inject({method:"POST",url:`/v1/conversations/${b}/inference/${kb}/cancel`,headers:localHeaders,payload:{}});
+      expect(cancelled.statusCode).toBe(200);await secondError;expect(calls).toBe(1);
+      service.cancelInference(a,ka);await firstError;
+      expect(service.inferenceStatus(a,ka).state).toBe("cancelled");
+      expect(service.get(a).messages).toHaveLength(0);expect(service.get(b).messages).toHaveLength(0);
+      const next=await service.turn(a,crypto.randomUUID().replace(/-/g,""),{query:"Merge sort nasıl çalışır?"});
+      expect(next.messages).toHaveLength(2);
+    }finally{await app.close();}
+  });
+
+  it("retains committed answer on cancellation of follow-up and supports explicit recovery",async()=>{
+    const ws=createTempWorkspace();cleanupDirs.push(ws.dir);
+    const model=makeStubModel(ws.configPath);const original=model.generate.bind(model);
+    let block=true;let entered!:()=>void;const started=new Promise<void>(r=>{entered=r;});
+    model.generate=async(messages,purpose,signal)=>{
+      if(block&&purpose==="suggestions"){entered();await new Promise<void>((_,reject)=>{if(signal?.aborted)reject(signal.reason);else signal?.addEventListener("abort",()=>reject(signal.reason),{once:true});});}
+      return original(messages,purpose);
+    };
+    const {app,service}=await createApp({configPath:ws.configPath,port:PORT,modelOverride:model,skipAutoModel:true,skipOfflineGuard:true});
+    try{
+      const cid=(await service.create(false)).id,key=crypto.randomUUID().replace(/-/g,"");
+      const pending=service.turn(cid,key,{query:"Merge sort algoritması nasıl çalışır?"});
+      await started;
+      expect(service.inferenceStatus(cid,key).answer_committed).toBe(true);
+      service.cancelInference(cid,key);
+      const turn=await pending;expect(turn.status).toBe("suggestions_failed");expect(turn.error_code).toBe("INFERENCE_CANCELLED");expect(turn.messages).toHaveLength(2);
+      expect(service.inferenceStatus(cid,key).result?.turn_id).toBe(turn.turn_id);
+      block=false;
+      const recovered=await service.refreshSuggestions(cid,turn.turn_id);
+      expect(recovered.status).toBe("complete");expect(recovered.messages).toHaveLength(2);
+      expect(recovered.suggestions.length).toBeGreaterThan(0);
+    }finally{await app.close();}
+  });
+
   it("streams a real observer sequence, persists before answer_ready and replays the same request without new inference", async () => {
     const ws = createTempWorkspace();
     cleanupDirs.push(ws.dir);

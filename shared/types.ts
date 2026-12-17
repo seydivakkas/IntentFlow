@@ -465,3 +465,8 @@ export interface RuntimePerformanceResponse {
   scheduler: {active_sessions:number;waiting_sessions:number;exclusive_active:boolean;exclusive_waiting:number;max_active_sessions:number;max_pending:number};
   inference_queue: {active:number;waiting:number;concurrency:number;max_pending:number;completed:number;failed:number;rejected:number};
 }
+
+export type InferenceState = "queued" | "preparing" | "waiting_model" | "generating_answer" | "answer_committed" | "generating_suggestions" | "completed" | "cancelled" | "timed_out" | "failed" | "interrupted";
+export interface InferenceStatus {
+ conversation_id:string;request_key:string;state:InferenceState;answer_committed:boolean;turn_id:string|null;error_code:string|null;cancel_requested:boolean;updated_at:string;result?:TurnResponse;
+}
