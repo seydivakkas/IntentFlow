@@ -30,11 +30,25 @@ F00 kapsamı ve F01 runtime/Windows otomasyonu korundu. F02–F09 yerel sohbet d
 
 ---
 
-## Mimari Diyagramlar ve Canlı Studio Görselleri
+## Mimari Diyagramlar, Kapsamlı Rehber (`.docx`) ve Canlı Studio Görselleri
 
 > **Bilgilendirme:** AR-GE SÜRECİ DEVAM EDİYOR.. GÖRSELLER BİR ÖNCEKİ SÜRÜME AİT OLABİLİR.
 
-### 1. Özel Mimari Diyagramlar
+### Kapsamlı Mimari ve Tasarım Rehberi (Word Belgesi)
+- **Dosya:** [`IntentFlow_Kapsamli_Mimari_ve_Tasarim_Rehberi.docx`](docs/presentation/IntentFlow_Kapsamli_Mimari_ve_Tasarim_Rehberi.docx) (`6.3 MB` · `7.343` kelime · `12` bölüm · `20` gömülü görsel · `31` sabit genişlikli tablo · `ÖZEL LİSANS — TÜM HAKLAR SAKLIDIR`)
+- **İçerik Özeti (12 Bölüm):**
+  1. **Bölüm 0–1:** Yönetici özeti, çift yığınlı mimari (`Python v1.0` + `Node.js/React 19 Studio`), 6 çekirdek modül (`M01–M06`), 8 adımlı döngü, loopback güvenlik sınırı ve ADR 0008 yerel araç çağırma.
+  2. **Bölüm 2:** `Dengeli`, `Akademik` ve `Uygulamalı` profillerinin `M03`/`M04` üzerindeki kod seviyesinde etki haritası.
+  3. **Bölüm 3:** Bağlam dönüşümü (`ContextSnapshot`) ve 24 kapalı niyet kategorili hibrit (`LLM + sezgisel fallback`) `M02` akışı.
+  4. **Bölüm 4:** Öneri ve sıralama laboratuvarında 4 sinyal (bağlam uygunluğu `%30`, niyet uygunluğu `%25`, öğrenilmiş tercih `%35`, yenilik `%10`) ve küçük yerel modelde neden en uygun yaklaşım olduğu.
+  5. **Bölüm 5:** Token sınır hiyerarşisi ve 4 şeritli adaptif bütçe tahsisi (`auto_shift` vs `manual`).
+  6. **Bölüm 6:** Davranışsal bellek (`M06`: rıza, epoch, Laplace yumuşatma) ve yerel öğrenmeyi süreklilikleştirme stratejileri.
+  7. **Bölüm 7–8:** 4 bağlam topolojisi (`sliding_window`, `anchor_recent`, `semantic_weighted`, `hierarchical_tree`), 3 adaptif sıkıştırma düzeyi (`none`, `extractive`, `abstractive`) ve Context Fidelity Guard.
+  8. **Bölüm 9:** Canlı `model_runs` telemetrisine dayalı LLM gecikme kök neden teşhisi ve 8 katmanlı mühendislik çözüm planı.
+  9. **Bölüm 10:** 1–5 takip kartı seçim sonrası 5 ek akış ve seçme/sabitleme/kaldırma/düzenleme aksiyonlarının ideal etkileri.
+  10. **Bölüm 11–12:** `P01`–`P08` sayfa sayfa canlı ekran tanıtımı, sayfa bazlı geliştirme önerileri, v1.0 → v2.0 öncelikli iyileştirme matrisi, ADR 0001–0008 özeti ve özel lisans bildirimi.
+
+### 1. Özel Mimari Diyagramlar (`10` adet PNG)
 
 #### Şekil 1 · Sistem Mimarisi, Güvenlik Sınırı ve 8 Adımlı Çekirdek Döngü
 İstemci (`React 19 Studio SPA` / `Streamlit v1.0`), orkestrasyon (`Fastify v5` / `FastAPI`), 6 çekirdek modül (`M01–M06`), SQLite WAL katmanı (`15` tablo: `14` alan tablosu + `schema_versions`), yerel model çalışma zamanı (`GGUF` + `Ollama 127.0.0.1:11434`) ve ADR 0008 sınırlı yerel araçların tamamı yalnızca `127.0.0.1` loopback sınırı içinde çalışır; dış ağ çağrıları çalışma zamanında engellenir.

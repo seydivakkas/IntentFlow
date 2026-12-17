@@ -30,6 +30,3 @@ web/dist/
 # Locally installed third-party agent skills
 .agents/skills/
 skills-lock.json
-
-# Generated Word presentation binary (keep PNGs for README/docs)
-docs/presentation/*.docx
