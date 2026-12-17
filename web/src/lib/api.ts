@@ -12,6 +12,8 @@ import type {
   PreviewResponse,
   TurnResponse,
   InferenceStatus,
+  RuntimeDiagnostics,
+  RuntimeJob,
 } from "@shared/types";
 
 export class LocalApiError extends Error {
@@ -137,6 +139,15 @@ export const api = {
   updateConfig: (patch: Record<string, unknown>) => request<ConfigUpdateResult>("PUT", "/v1/config", patch),
   models: () => request<ModelsRegistryResponse>("GET", "/v1/models"),
   runtimePerformance: () => request<RuntimePerformanceResponse>("GET", "/v1/runtime/performance"),
+  diagnostics:()=>request<RuntimeDiagnostics>("GET","/v1/runtime/diagnostics"),
+  cancelJob:(id:string)=>request<RuntimeJob>("POST",`/v1/runtime/jobs/${id}/cancel`,{}),
+  exportDiagnostics:async(format:"json"|"csv")=>{
+    const res=await fetch(`/v1/runtime/diagnostics/export/${format}`,{headers:{"x-intentflow-client":"local"}});
+    if(!res.ok)throw new LocalApiError("DIAGNOSTICS_EXPORT_FAILED",res.status);
+    const url=URL.createObjectURL(await res.blob());
+    const a=document.createElement("a");a.href=url;a.download="intentflow-diagnostics."+format;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
   listConversations: () => request<ConversationSummary[]>("GET", "/v1/conversations"),
   createConversation: (consent: boolean) =>
     request<{ id: string; consent: boolean; schema_version: number }>("POST", "/v1/conversations", { consent }),

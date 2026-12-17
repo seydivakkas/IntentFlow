@@ -2,7 +2,7 @@ import {describe,it,expect} from "vitest";
 import path from "node:path";
 import {buildDefaultRuntimeConfig,loadBaseSettings,mergeValidatedConfig} from "../src/config.js";
 import {PROFILES,activeProfile,outputBudget,performanceGroups,summarize} from "../src/llm/performanceProfiles.js";
-import {parseNvidiaSmi,parseRunningModels} from "../src/llm/runtimeTelemetry.js";
+import {parseNvidiaSmi,parseRunningModels,cpuPercent} from "../src/llm/runtimeTelemetry.js";
 const base=buildDefaultRuntimeConfig(loadBaseSettings(path.resolve(__dirname,"../../config.example.json")));
 describe("runtime profiles",()=>{
   it("all presets pass real validator and select auto, not fixed layers",()=>{
@@ -34,4 +34,17 @@ describe("observed GPU data",()=>{
     expect(parseNvidiaSmi("NVIDIA RTX 4070, 8192, 4959, 3233\n")).toEqual([{name:"NVIDIA RTX 4070",total_mib:8192,used_mib:4959,free_mib:3233}]);
     expect(parseNvidiaSmi("NVIDIA, N/A, 1, 2")).toEqual([]);
   });
+});
+
+describe("runtime resource observations",()=>{
+ it("uses real CPU delta and preserves unknown samples",()=>{
+  expect(cpuPercent({total:100,idle:40},{total:200,idle:65})).toBe(75);
+  expect(cpuPercent({total:100,idle:40},{total:100,idle:40})).toBeNull();
+  expect(cpuPercent({total:100,idle:40},{total:110,idle:60})).toBeNull();
+ });
+ it("parses utilization separately from VRAM; unsupported utilization is null",()=>{
+  expect(parseNvidiaSmi("NVIDIA RTX 4070, 8192, 4959, 3233, 67")).toEqual([{name:"NVIDIA RTX 4070",total_mib:8192,used_mib:4959,free_mib:3233,utilization_pct:67}]);
+  expect(parseNvidiaSmi("NVIDIA RTX 4070, 8192, 4959, 3233, N/A")[0].utilization_pct).toBeNull();
+  expect(parseNvidiaSmi("NVIDIA RTX 4070, 8192, 4959, 3233, 101")[0].utilization_pct).toBeNull();
+ });
 });

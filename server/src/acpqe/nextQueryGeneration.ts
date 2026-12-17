@@ -1,3 +1,4 @@
+import { isStopCode } from "../llm/inferenceLifecycle.js";
 /**
  * M03: Schema-validated, distinct local candidates (default 3) or explicit failure.
  */
@@ -321,6 +322,7 @@ export async function generateCandidates(
         raw.metrics.candidate_outcome = attempt === 0 ? "retry_required" : "validation_failed";
       }
     } catch (err) {
+      if(err instanceof Error && (isStopCode(err.message)||["OLLAMA_UNAVAILABLE","OLLAMA_STREAM_INCOMPLETE","OLLAMA_API_ERROR"].includes(err.message)))throw err;
       if (raw) Object.assign(raw.metrics, {
         candidate_attempt: attempt + 1,
         candidate_validation_error: err instanceof PipelineError ? err.message : "CANDIDATE_PROCESSING_FAILED",

@@ -448,7 +448,7 @@ export type PerformanceProfileId = "fast" | "balanced" | "quality";
 export type PerformancePatch = Pick<RuntimeConfigData, "N_GPU_LAYERS" | "N_CTX" | "MAX_CONTEXT_TOKENS" | "MAX_RESPONSE_TOKENS" | "MAX_PROMPT_TOKENS" | "MAX_SUGGESTION_TOKENS">;
 export interface RuntimeProfile { id: PerformanceProfileId; patch: PerformancePatch }
 export interface RunningModelObservation { name: string; size_bytes: number | null; vram_bytes: number | null; gpu_memory_pct: number | null; context_length: number | null }
-export interface GpuObservation { name: string; total_mib: number; used_mib: number; free_mib: number }
+export interface GpuObservation { name: string; total_mib: number; used_mib: number; free_mib: number; utilization_pct?:number|null }
 export interface SampleSummary { n: number; median: number | null; p95: number | null }
 export interface PerformanceGroup { config_id: string; provider: string; model: string; stage: string; calls: number; latency: SampleSummary; ttft: SampleSummary; decode: SampleSummary; queue_wait: SampleSummary; cache_hit_pct: SampleSummary; cached_tokens: SampleSummary; prefill: SampleSummary }
 export interface RuntimePerformanceResponse {
@@ -469,4 +469,16 @@ export interface RuntimePerformanceResponse {
 export type InferenceState = "queued" | "preparing" | "waiting_model" | "generating_answer" | "answer_committed" | "generating_suggestions" | "completed" | "cancelled" | "timed_out" | "failed" | "interrupted";
 export interface InferenceStatus {
  conversation_id:string;request_key:string;state:InferenceState;answer_committed:boolean;turn_id:string|null;error_code:string|null;cancel_requested:boolean;updated_at:string;result?:TurnResponse;
+}
+
+export type RuntimeJobKind="chat"|"suggestion_execute"|"suggestion_refresh"|"image"|"speech";
+export interface RuntimeJob {
+ id:string;kind:RuntimeJobKind;conversation_id:string|null;request_key:string|null;turn_id:string|null;
+ state:InferenceState;cancel_requested:boolean;error_code:string|null;created_at:string;updated_at:string;
+}
+export interface RuntimeJobEvent {id:number;job_id:string;state:InferenceState;cancel_requested:boolean;error_code:string|null;at:string}
+export interface RuntimeResources {sampled_at:string;host_cpu_pct:number|null;host_ram_total_bytes:number;host_ram_free_bytes:number;node_rss_bytes:number;gpus:GpuObservation[]|null}
+export interface RuntimeDiagnostics {
+ sampled_at:string;registry_degraded:boolean;retention_terminal_jobs:number;jobs:RuntimeJob[];events:RuntimeJobEvent[];
+ resources:RuntimeResources;queue:RuntimePerformanceResponse["inference_queue"];sessions:RuntimePerformanceResponse["scheduler"];
 }
