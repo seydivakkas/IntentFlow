@@ -26,7 +26,7 @@ const CreateSchema = z
   .strict();
 
 const MAX_HTTP_BODY_BYTES = 16 * 1024 * 1024;
-const MAX_USER_QUERY_CHARS = 250_000;
+const MAX_USER_QUERY_CHARS = 32_000;
 
 const MessageSchema = z
   .object({

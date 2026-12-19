@@ -295,6 +295,19 @@ export interface ModelRunRecord {
   metadata: Record<string, unknown>;
 }
 
+export interface TruncationInfo {
+  truncated: boolean;
+  query_truncated: boolean;
+  history_truncated: boolean;
+  original_query_chars: number;
+  kept_query_chars: number;
+  dropped_query_chars: number;
+  dropped_history_messages: number;
+  estimated_prompt_tokens: number;
+  max_prompt_tokens: number;
+  tokenizer_note: string;
+}
+
 export interface TurnResponse {
   schema_version: number;
   conversation_id: string;
@@ -305,6 +318,7 @@ export interface TurnResponse {
   suggestions: RankedSuggestionCard[];
   expanded_prompt: ExpandedPromptPayload | null;
   model_runs: ModelRunRecord[];
+  truncation?: TruncationInfo;
 }
 
 export interface ConversationDetail {

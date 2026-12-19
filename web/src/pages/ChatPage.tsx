@@ -15,7 +15,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import type { RankedSuggestionCard, SuggestionStyle } from "@shared/types";
+import type { RankedSuggestionCard, SuggestionStyle, TruncationInfo } from "@shared/types";
 import { LiveInspector } from "../components/LiveInspector";
 import { SuggestionCard } from "../components/SuggestionCard";
 import { useStudio, type SugViewMode } from "../context/StudioContext";
@@ -83,6 +83,7 @@ export const ChatPage: React.FC = () => {
   const [streamingUserText, setStreamingUserText] = useState<string | null>(null);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string>("");
   const [streamingStageNote, setStreamingStageNote] = useState<string | null>(null);
+  const [streamingTruncation, setStreamingTruncation] = useState<TruncationInfo | null>(null);
 
   const plusWrapRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -206,6 +207,9 @@ export const ChatPage: React.FC = () => {
           },
           onAnswer: (payload) => {
             setStreamingAssistantText(payload.assistant_text);
+            if (payload.truncation?.truncated) {
+              setStreamingTruncation(payload.truncation);
+            }
             setStreamingStageNote("Yanıt hazır; takip önerileri arka planda hazırlanıyor...");
             setBusyState(true, "Yanıt hazır; takip önerileri hazırlanıyor...");
           },
@@ -226,6 +230,7 @@ export const ChatPage: React.FC = () => {
       setStreamingUserText(null);
       setStreamingAssistantText("");
       setStreamingStageNote(null);
+      setStreamingTruncation(null);
       setBusyState(false);
     }
   };
@@ -262,7 +267,9 @@ export const ChatPage: React.FC = () => {
     reader.onload = () => {
       const content = typeof reader.result === "string" ? reader.result : "";
       if (content) {
-        setInput((prev) => `${prev ? prev + "\n\n" : ""}[Dosya: ${file.name}]\n${content}`.slice(0, 250_000));
+        setInput((prev) =>
+          `${prev ? prev + "\n\n" : ""}[Dosya: ${file.name}]\n${content}`.slice(0, config?.MAX_INPUT_CHARS ?? 32000),
+        );
         showToast(`${file.name} mesaj kutusuna eklendi.`);
       }
     };
@@ -484,6 +491,7 @@ export const ChatPage: React.FC = () => {
       setStreamingUserText(null);
       setStreamingAssistantText("");
       setStreamingStageNote(null);
+      setStreamingTruncation(null);
       setBusyState(false);
     }
   };
@@ -815,6 +823,29 @@ export const ChatPage: React.FC = () => {
                 )}
               </div>
             )}
+
+            {/* Context / Query Truncation Notice */}
+            {(streamingTruncation?.truncated || latest?.truncation?.truncated) && (() => {
+              const tr = streamingTruncation?.truncated ? streamingTruncation : latest?.truncation;
+              if (!tr) return null;
+              return (
+                <div className="if-alert-warn" role="status" aria-live="polite">
+                  <strong>Bağlam bütçesi uyarısı ({tr.max_prompt_tokens} token sınırı):</strong>{" "}
+                  {tr.query_truncated && (
+                    <span>
+                      Gönderilen sorgu {tr.original_query_chars.toLocaleString("tr-TR")} karakterden{" "}
+                      {tr.kept_query_chars.toLocaleString("tr-TR")} karaktere deterministik olarak kısaltıldı (
+                      {tr.dropped_query_chars.toLocaleString("tr-TR")} karakter dışarıda bırakıldı).{" "}
+                    </span>
+                  )}
+                  {tr.history_truncated && (
+                    <span>
+                      Eski konuşma geçmişinden {tr.dropped_history_messages} mesaj pencere dışına alındı.
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Last Expanded Prompt Summary Banner */}
             {latest?.expanded_prompt && showPromptBanner && (
@@ -1168,7 +1199,7 @@ export const ChatPage: React.FC = () => {
                   </label>
                   {input.length > 0 && (
                     <span className="if-composer-meta">
-                      {input.length.toLocaleString("tr-TR")} / 250.000 karakter
+                      {input.length.toLocaleString("tr-TR")} / {(config?.MAX_INPUT_CHARS ?? 32000).toLocaleString("tr-TR")} karakter
                     </span>
                   )}
                 </div>
@@ -1275,7 +1306,7 @@ export const ChatPage: React.FC = () => {
                         : "Sorunuzu yazın... (Enter: gönder, Shift+Enter: yeni satır)"
                     }
                     value={input}
-                    maxLength={250_000}
+                    maxLength={config?.MAX_INPUT_CHARS ?? 32000}
                     disabled={busy}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {

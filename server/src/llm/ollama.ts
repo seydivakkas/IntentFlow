@@ -274,10 +274,19 @@ export async function listOllamaModels(
   }
 }
 
+export const FALLBACK_TOKENIZER_NOTE =
+  "approx_utf8_bytes_div_2_5_safety_margin (Ollama /api/tokenize returns 404)";
+
+/**
+ * Conservative byte-based token count approximation with safety margin.
+ * Ollama 0.40.x does not expose /api/tokenize (returns 404); dividing UTF-8 bytes
+ * by 2.5 adds a conservative safety margin for Turkish/code/punctuation so prompts
+ * stay safely within N_CTX without silent server-side truncation.
+ */
 export function fallbackTokenize(text: string): number[] {
   const byteLen = Buffer.byteLength(String(text ?? ""), "utf8");
   if (byteLen === 0) return [];
-  const count = Math.max(1, Math.floor((byteLen + 2) / 3));
+  const count = Math.max(1, Math.ceil(byteLen / 2.5));
   return Array.from({ length: count }, (_, i) => i);
 }
 

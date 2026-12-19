@@ -451,7 +451,7 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
     expect(blockedAttempts()).toBe(before + 6);
   });
 
-  it("accepts large multi-byte prompts (>32k chars / >256KB) and validates /v1/speech/transcribe schema", async () => {
+  it("rejects >32k chars (no artificial 250k bypass), deterministically truncates over-N_CTX queries with metadata, and validates /v1/speech/transcribe", async () => {
     const ws = createTempWorkspace();
     cleanupDirs.push(ws.dir);
     const { app } = await createApp({
@@ -471,19 +471,36 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(created.statusCode).toBe(200);
       const cid = created.json().id as string;
 
-      // 145,000 Turkish chars ('ğ') = ~290,000 UTF-8 bytes (> old 32k char limit AND > old 262,144 byte limit)
-      const largeQuery = `F06.04 KPI tutarlılığı raporu: ${"ğ".repeat(145_000)}`;
-      const largeTurn = await app.inject({
+      // > 32,000 chars is cleanly rejected (artificial 250k bypass removed)
+      const tooLarge = await app.inject({
         method: "POST",
         url: `/v1/conversations/${cid}/messages`,
         headers: localHeaders,
         payload: {
-          query: largeQuery,
+          query: "a".repeat(33_000),
           request_key: crypto.randomUUID().replace(/-/g, ""),
         },
       });
-      expect(largeTurn.statusCode).toBe(200);
-      expect(largeTurn.json().status).toBe("complete");
+      expect(tooLarge.statusCode).toBe(422);
+      expect(tooLarge.json().error_code).toBe("REQUEST_VALIDATION_FAILED");
+
+      // 20,000 chars fits MAX_INPUT_CHARS (32k) but exceeds N_CTX (4096 tokens): deterministically truncated with explicit metadata
+      const overCtxQuery = `F06.04 KPI raporu: ${"kelime ".repeat(2800)}`;
+      const truncTurn = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/messages`,
+        headers: localHeaders,
+        payload: {
+          query: overCtxQuery,
+          request_key: crypto.randomUUID().replace(/-/g, ""),
+        },
+      });
+      expect(truncTurn.statusCode).toBe(200);
+      const tBody = truncTurn.json();
+      expect(tBody.status).toBe("complete");
+      expect(tBody.truncation?.truncated).toBe(true);
+      expect(tBody.truncation?.query_truncated).toBe(true);
+      expect(tBody.truncation?.dropped_query_chars).toBeGreaterThan(0);
 
       // Invalid short speech payload is rejected cleanly with 422 REQUEST_VALIDATION_FAILED
       const badSpeech = await app.inject({

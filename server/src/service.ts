@@ -23,11 +23,12 @@ import {
   type RankedSuggestionCard,
   type RuntimeConfigData,
   type RuntimeStats,
+  type TruncationInfo,
   type TurnResponse,
 } from "../../shared/types.js";
 import { normalizeWeights, rankSuggestions } from "./acpqe/adaptiveRanking.js";
 import { createBehaviorEvent, summarizeBehavior } from "./acpqe/behavioralLearning.js";
-import { analyzeContext, buildContext } from "./acpqe/contextIntelligence.js";
+import { analyzeContext, buildContext, clipTokens } from "./acpqe/contextIntelligence.js";
 import {
   canonicalJson,
   digest,
@@ -51,7 +52,7 @@ import {
 } from "./config.js";
 import { Database, nowIso, uid, type ConversationRow } from "./db.js";
 import { listLocalGgufFiles, LocalGgufModel } from "./llm/gguf.js";
-import { listOllamaModels, OllamaModel } from "./llm/ollama.js";
+import { FALLBACK_TOKENIZER_NOTE, listOllamaModels, OllamaModel } from "./llm/ollama.js";
 import type { ChatMessage, GenerationResult, ModelAdapter, ToolTraceEntry } from "./llm/types.js";
 import { executeLocalTool, LOCAL_TOOLS, shouldAttachLocalTools } from "./acpqe/localTools.js";
 import { blockedAttempts } from "./offline.js";
@@ -266,6 +267,13 @@ export class Service {
       metadata: JSON.parse(String(r.metadata)) as Record<string, unknown>,
     }));
 
+    const answerRun = runs.find((r) => r.stage === "answer");
+    const rawTrunc = answerRun?.metadata?.truncation;
+    const truncation =
+      rawTrunc && typeof rawTrunc === "object" && !Array.isArray(rawTrunc)
+        ? (rawTrunc as TruncationInfo)
+        : undefined;
+
     return {
       schema_version: SCHEMA_VERSION,
       conversation_id: String(turn.conversation_id),
@@ -276,6 +284,7 @@ export class Service {
       suggestions: cards,
       expanded_prompt: promptRow ? (JSON.parse(promptRow.payload) as ExpandedPrompt) : null,
       model_runs: runs,
+      ...(truncation ? { truncation } : {}),
     };
   }
 
@@ -451,7 +460,12 @@ export class Service {
     });
   }
 
-  private buildAnswerMessages(c: DatabaseSync, cid: string, query: string, images?: string[]): ChatMessage[] {
+  private buildAnswerMessages(
+    c: DatabaseSync,
+    cid: string,
+    query: string,
+    images?: string[],
+  ): { messages: ChatMessage[]; effectiveQuery: string; truncation: TruncationInfo } {
     const rows = this.db.history(c, cid, 40);
     const history = rows.map((r) => ({ id: r.id, role: r.role, content: r.content }));
     if (history.length > 0 && history[history.length - 1].role === "user") {
@@ -461,19 +475,24 @@ export class Service {
       history.shift();
     }
     const pinnedSet = this.runtimeCfg.lock_pinned ? new Set(this.pinnedMessageIds(c, cid)) : new Set<string>();
-    const totalChars = (): number =>
-      history.reduce((acc, r) => acc + r.content.length, 0) + query.length + ANSWER[1].length;
-    const tokenReserve =
-      this.runtimeCfg.MAX_RESPONSE_TOKENS + (this.runtimeCfg.tools_enabled !== false ? 512 : 128);
+    const tokenize = (t: string, special = false): number[] => this.model.tokenize(t, special);
+    const willAttachTools = this.runtimeCfg.tools_enabled !== false && shouldAttachLocalTools(query);
+    const tokenReserve = this.runtimeCfg.MAX_RESPONSE_TOKENS + (willAttachTools ? 512 : 128);
     const maxPromptTokens = Math.max(
       256,
       Math.min(this.runtimeCfg.MAX_CONTEXT_TOKENS, this.runtimeCfg.N_CTX - tokenReserve),
     );
+    const sysTokens = tokenize(ANSWER[1], false).length + 16;
+
+    let effectiveQuery = query;
+    let droppedHistoryMessages = 0;
+
+    const totalChars = (): number =>
+      history.reduce((acc, r) => acc + r.content.length, 0) + effectiveQuery.length + ANSWER[1].length;
     const totalTokens = (): number =>
-      history.reduce((acc, r) => acc + this.model.tokenize(r.content, false).length + 6, 0) +
-      this.model.tokenize(query, false).length +
-      this.model.tokenize(ANSWER[1], false).length +
-      16;
+      history.reduce((acc, r) => acc + tokenize(r.content, false).length + 6, 0) +
+      tokenize(effectiveQuery, false).length +
+      sysTokens;
 
     while (
       history.length > 0 &&
@@ -491,12 +510,42 @@ export class Service {
       } else {
         history.splice(0, 2);
       }
+      droppedHistoryMessages += 2;
     }
-    return [
+
+    let queryTruncated = false;
+    const availQueryTokens = Math.max(64, maxPromptTokens - sysTokens - 16);
+    if (tokenize(effectiveQuery, false).length > availQueryTokens) {
+      const clipped = clipTokens(effectiveQuery, tokenize, availQueryTokens).trimEnd();
+      if (clipped.length < effectiveQuery.length) {
+        effectiveQuery = clipped;
+        queryTruncated = true;
+      }
+    }
+
+    const estimatedPromptTokens = totalTokens();
+    const historyTruncated = droppedHistoryMessages > 0;
+    const truncation: TruncationInfo = {
+      truncated: queryTruncated || historyTruncated,
+      query_truncated: queryTruncated,
+      history_truncated: historyTruncated,
+      original_query_chars: query.length,
+      kept_query_chars: effectiveQuery.length,
+      dropped_query_chars: Math.max(0, query.length - effectiveQuery.length),
+      dropped_history_messages: droppedHistoryMessages,
+      estimated_prompt_tokens: estimatedPromptTokens,
+      max_prompt_tokens: maxPromptTokens,
+      tokenizer_note: FALLBACK_TOKENIZER_NOTE,
+    };
+
+    const messages: ChatMessage[] = [
       { role: "system", content: ANSWER[1] },
       ...history.map((r) => ({ role: r.role, content: r.content })),
-      images && images.length > 0 ? { role: "user", content: query, images } : { role: "user", content: query },
+      images && images.length > 0
+        ? { role: "user", content: effectiveQuery, images }
+        : { role: "user", content: effectiveQuery },
     ];
+    return { messages, effectiveQuery, truncation };
   }
 
   private findCandidate(
@@ -573,6 +622,7 @@ export class Service {
         user_text: string;
         assistant_text: string;
         metrics: Record<string, unknown>;
+        truncation?: TruncationInfo;
       }) => void;
     },
   ): Promise<TurnResponse> {
@@ -581,10 +631,9 @@ export class Service {
     if (hasQuery === hasSugg) {
       throw new PipelineError("EXACTLY_ONE_TURN_INPUT_REQUIRED");
     }
-    const maxAllowedQueryChars = Math.max(250_000, this.runtimeCfg.MAX_INPUT_CHARS);
     if (
       hasQuery &&
-      (typeof opts.query !== "string" || !opts.query.trim() || opts.query.length > maxAllowedQueryChars)
+      (typeof opts.query !== "string" || !opts.query.trim() || opts.query.length > this.runtimeCfg.MAX_INPUT_CHARS)
     ) {
       throw new PipelineError("INVALID_USER_MESSAGE");
     }
@@ -624,6 +673,7 @@ export class Service {
         let previousSnapshotId: string | null = null;
         let queryText: string;
         let promptMessages: ChatMessage[];
+        let truncation: TruncationInfo | undefined;
 
         if (opts.suggestionId !== undefined) {
           const found = this.findCandidate(c, cid, opts.suggestionId);
@@ -644,7 +694,9 @@ export class Service {
           ];
         } else {
           queryText = (opts.query ?? "").trim();
-          promptMessages = this.buildAnswerMessages(c, cid, queryText, opts.images);
+          const built = this.buildAnswerMessages(c, cid, queryText, opts.images);
+          promptMessages = built.messages;
+          truncation = built.truncation;
         }
 
         return {
@@ -658,6 +710,7 @@ export class Service {
           previousSnapshotId,
           queryText,
           promptMessages,
+          truncation,
         };
       });
 
@@ -751,6 +804,15 @@ export class Service {
             },
           };
         }
+        if (prep.truncation) {
+          answerResult = {
+            ...answerResult,
+            metrics: {
+              ...answerResult.metrics,
+              truncation: prep.truncation,
+            },
+          };
+        }
       } catch (err) {
         if (err instanceof FoundationError || err instanceof PipelineError) {
           throw new PipelineError(err.message);
@@ -817,6 +879,7 @@ export class Service {
           user_text: prep.queryText,
           assistant_text: answerResult.text,
           metrics: answerResult.metrics,
+          ...(prep.truncation ? { truncation: prep.truncation } : {}),
         });
       }
 

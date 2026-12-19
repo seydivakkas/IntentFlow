@@ -9,6 +9,7 @@ import type {
   HealthResponse,
   ModelsRegistryResponse,
   PreviewResponse,
+  TruncationInfo,
   TurnResponse,
 } from "@shared/types";
 
@@ -68,6 +69,7 @@ export interface StreamTurnHandlers {
     user_text: string;
     assistant_text: string;
     metrics: Record<string, unknown>;
+    truncation?: TruncationInfo;
   }) => void;
   onComplete?: (turn: TurnResponse) => void;
 }
@@ -132,7 +134,13 @@ async function streamTurn(path: string, body: unknown, handlers: StreamTurnHandl
       if (delta) handlers.onToken?.(delta);
     } else if (eventName === "answer" && payload && typeof payload === "object") {
       handlers.onAnswer?.(
-        payload as { turn_id: string; user_text: string; assistant_text: string; metrics: Record<string, unknown> },
+        payload as {
+          turn_id: string;
+          user_text: string;
+          assistant_text: string;
+          metrics: Record<string, unknown>;
+          truncation?: TruncationInfo;
+        },
       );
     } else if (eventName === "complete" && payload && typeof payload === "object") {
       completed = payload as TurnResponse;
