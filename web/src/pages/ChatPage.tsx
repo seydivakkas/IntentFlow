@@ -26,6 +26,7 @@ import {
   dash,
   findPrediction,
   findSnapshot,
+  friendlyErrorMessage,
   latestMetrics,
   modelDisplayName,
 } from "../lib/format";
@@ -148,7 +149,9 @@ export const ChatPage: React.FC = () => {
       await refreshAll(created.id);
       showToast("Yeni konuşma oluşturuldu.");
     } catch (err) {
-      showToast(`Hata: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+      const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+      console.warn("[IntentFlow] createNewConversation error:", code);
+      showToast(friendlyErrorMessage(code, { modelName: mName }));
     } finally {
       setBusyState(false);
     }
@@ -173,13 +176,8 @@ export const ChatPage: React.FC = () => {
         showToast(`Görüntü oluşturuldu (${res.model}).`);
       } catch (err) {
         const code = err instanceof LocalApiError ? err.code : "IMAGE_GEN_ERROR";
-        if (code === "IMAGE_GEN_MODEL_NOT_INSTALLED") {
-          showToast(
-            "Yerel Ollama'da görüntü üretme modeli yüklü değil (örn. ollama pull x/z-image-turbo).",
-          );
-        } else {
-          showToast(`Görüntü oluşturulamadı: ${code}`);
-        }
+        console.warn("[IntentFlow] generateImage error:", code);
+        showToast(friendlyErrorMessage(code, { modelName: mName }));
       } finally {
         setBusyState(false);
       }
@@ -219,13 +217,8 @@ export const ChatPage: React.FC = () => {
       await refreshAll(cid);
     } catch (err) {
       const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
-      if (code === "VISION_NOT_SUPPORTED_BY_MODEL") {
-        showToast(
-          `Seçili model (${mName}) görsel (vision) desteklemiyor. Model yöneticisinden (P07) qwen3.5:4b veya gemma4:12b gibi görsel destekli bir model seçin.`,
-        );
-      } else {
-        showToast(`Yanıt alınamadı: ${code}`);
-      }
+      console.warn("[IntentFlow] sendUserQuery error:", code);
+      showToast(friendlyErrorMessage(code, { modelName: mName }));
     } finally {
       setStreamingUserText(null);
       setStreamingAssistantText("");
@@ -375,7 +368,8 @@ export const ChatPage: React.FC = () => {
               }
             } catch (err) {
               const code = err instanceof LocalApiError ? err.code : "SPEECH_ERROR";
-              showToast(`Ses çözümleme hatası: ${code}`);
+              console.warn("[IntentFlow] transcribeAudio error:", code);
+              showToast(friendlyErrorMessage(code, { modelName: mName }));
             } finally {
               setBusyState(false);
             }
@@ -486,7 +480,9 @@ export const ChatPage: React.FC = () => {
       });
       await refreshAll(cid);
     } catch (err) {
-      showToast(`Çalıştırma hatası: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+      const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+      console.warn("[IntentFlow] executeCard error:", code);
+      showToast(friendlyErrorMessage(code, { modelName: mName }));
     } finally {
       setStreamingUserText(null);
       setStreamingAssistantText("");
@@ -522,7 +518,9 @@ export const ChatPage: React.FC = () => {
       await refreshAll(cid);
       showToast(opts.toastMsg ?? "Alternatif öneriler üretildi.");
     } catch (err) {
-      showToast(`Yenileme hatası: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
+      const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+      console.warn("[IntentFlow] refreshCards error:", code);
+      showToast(friendlyErrorMessage(code, { modelName: mName }));
     } finally {
       setBusyState(false);
     }
@@ -537,7 +535,9 @@ export const ChatPage: React.FC = () => {
       setInspectorTab("prompt");
       showToast("Prompt önizlemesi Inspector'da açıldı.");
     } catch (err) {
-      showToast(`Önizleme alınamadı: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+      const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+      console.warn("[IntentFlow] openPreview error:", code);
+      showToast(friendlyErrorMessage(code, { modelName: mName }));
     }
   };
 
@@ -548,7 +548,9 @@ export const ChatPage: React.FC = () => {
       await refreshConversation(cid);
       showToast(currentlyPinned ? "Mesaj çıpası kaldırıldı." : "Mesaj bağlam çıpası olarak sabitlendi.");
     } catch (err) {
-      showToast(`Sabitleme güncellenemedi: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+      const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+      console.warn("[IntentFlow] toggleMsgPin error:", code);
+      showToast(friendlyErrorMessage(code, { modelName: mName }));
     }
   };
 
@@ -578,7 +580,9 @@ export const ChatPage: React.FC = () => {
         await refreshConversation(cid);
         showToast("Olumlu geri bildirim kaydedildi.");
       } catch (err) {
-        showToast(`Geri bildirim hatası: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+        const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+        console.warn("[IntentFlow] handleRate error:", code);
+        showToast(friendlyErrorMessage(code, { modelName: mName }));
       }
     }
   };
@@ -607,7 +611,9 @@ export const ChatPage: React.FC = () => {
         showToast("Öğrenme açıldı ve geri bildiriminiz kaydedildi.");
       }
     } catch (err) {
-      showToast(`Hata: ${err instanceof LocalApiError ? err.code : "HATA"}`);
+      const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
+      console.warn("[IntentFlow] enableConsentAndRate error:", code);
+      showToast(friendlyErrorMessage(code, { modelName: mName }));
     } finally {
       setBusyState(false);
     }
@@ -1067,27 +1073,7 @@ export const ChatPage: React.FC = () => {
               </div>
             )}
 
-            {latest && latest.status === "suggestions_failed" && (
-              <div className="if-alert-warn if-between">
-                <span>
-                  Yanıt kaydedildi ancak {config?.NUM_SUGGESTIONS ?? 3} geçerli takip önerisi üretilemedi:{" "}
-                  {dash(latest.error_code)}
-                </span>
-                <button
-                  type="button"
-                  className="if-btn if-btn-sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void refreshCards(latest.turn_id, {
-                      toastMsg: "Takip önerileri yeniden üretildi.",
-                    })
-                  }
-                >
-                  <RefreshCw size={13} aria-hidden="true" />
-                  <span>Önerileri yeniden üret</span>
-                </button>
-              </div>
-            )}
+            {/* Graceful degradation: if suggestions_failed, hide the suggestion panel cleanly without leaking raw internal error codes */}
 
             {/* Inline Draft Edit Box */}
             {draftEditOpen && (

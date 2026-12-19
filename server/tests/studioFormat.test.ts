@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatCompressionStatus,
   formatFidelityHudLabel,
+  friendlyErrorMessage,
   parsePromptSections,
   selectVisibleTopologyLabelIds,
 } from "../../web/src/lib/format.js";
@@ -152,5 +153,25 @@ describe("Studio UI formatting & 3D helpers", () => {
     expect(visible.size).toBe(8); // 1 anchor + 1 pinned + 1 selected + 1 hovered + 4 recent
 
     expect(selectVisibleTopologyLabelIds([]).size).toBe(0);
+  });
+
+  it("maps internal error codes to user-friendly Turkish messages without leaking raw UPPER_SNAKE_CASE codes", () => {
+    const codes = [
+      "INVALID_MODEL_OUTPUT",
+      "CANDIDATE_REPEATED",
+      "NO_VALID_SUGGESTION_SET",
+      "VISION_NOT_SUPPORTED_BY_MODEL",
+      "OLLAMA_UNAVAILABLE",
+      "UNKNOWN_RAW_BACKEND_CODE",
+    ];
+    for (const code of codes) {
+      const msg = friendlyErrorMessage(code, { modelName: "qwen3.5:4b" });
+      expect(msg.length).toBeGreaterThan(15);
+      expect(msg).not.toContain(code);
+      expect(msg).not.toMatch(/\b[A-Z]{3,}_[A-Z0-9_]+\b/);
+    }
+    expect(friendlyErrorMessage("VISION_NOT_SUPPORTED_BY_MODEL", { modelName: "hati-glint-sql" })).toContain(
+      "qwen3.5:4b",
+    );
   });
 });

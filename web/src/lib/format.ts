@@ -663,3 +663,58 @@ export function computeDraftBudget(
     },
   };
 }
+
+/**
+ * Maps internal backend error codes (e.g. INVALID_MODEL_OUTPUT, CANDIDATE_REPEATED)
+ * to clear, user-facing Turkish messages without leaking raw UPPER_SNAKE_CASE codes to the UI.
+ */
+export function friendlyErrorMessage(
+  code: string | null | undefined,
+  opts: { modelName?: string } = {},
+): string {
+  const c = String(code ?? "").trim().toUpperCase();
+  const modelHint = opts.modelName && opts.modelName !== "-" ? ` (${opts.modelName})` : "";
+  switch (c) {
+    case "INVALID_MODEL_OUTPUT":
+      return `Yerel model${modelHint} geçerli bir yanıt üretemedi. Lütfen tekrar deneyin veya farklı bir model seçin.`;
+    case "CANDIDATE_REPEATED":
+    case "NO_VALID_SUGGESTION_SET":
+    case "CANDIDATE_TRUNCATED":
+    case "THREE_CANDIDATES_REQUIRED":
+    case "CANDIDATE_DUPLICATE":
+    case "CANDIDATE_CONTENT_INVALID":
+    case "CANDIDATE_SCHEMA_INVALID":
+    case "SUGGESTIONS_CONTEXT_REJECTED":
+      return "Bu tur için uygun takip önerisi oluşturulamadı.";
+    case "VISION_NOT_SUPPORTED_BY_MODEL":
+      return `Seçili model${modelHint} görsel (vision) desteklemiyor. Model yöneticisinden (P07) qwen3.5:4b veya gemma4:12b gibi görsel destekli bir model seçin.`;
+    case "IMAGE_GEN_MODEL_NOT_INSTALLED":
+      return "Yerel Ollama'da görüntü üretme modeli yüklü değil.";
+    case "OLLAMA_UNAVAILABLE":
+      return "Yerel Ollama servisine (127.0.0.1:11434) ulaşılamadı. Ollama'nın çalıştığından emin olun.";
+    case "OLLAMA_API_ERROR":
+    case "LOCAL_MODEL_ERROR":
+      return `Yerel model${modelHint} isteği işlerken bir hata oluştu. Lütfen tekrar deneyin.`;
+    case "MODEL_NOT_LOADED":
+    case "MODEL_NOT_FOUND":
+    case "OLLAMA_MODEL_NOT_FOUND":
+      return "Aktif yerel model yüklü değil. Model yöneticisinden (P07) yerel bir model seçip uygulayın.";
+    case "REQUEST_VALIDATION_FAILED":
+    case "INVALID_USER_MESSAGE":
+      return "Gönderilen mesaj geçersiz veya izin verilen karakter sınırını aşıyor.";
+    case "INVALID_REQUEST_SIZE":
+      return "Gönderilen içerik maksimum istek boyutunu aşıyor.";
+    case "STALE_SUGGESTION":
+      return "Bu öneri önceki bir tura ait; lütfen güncel önerilerden birini seçin.";
+    case "FEEDBACK_ALREADY_RECORDED":
+      return "Bu öneri için geri bildiriminiz zaten kaydedildi.";
+    case "CONVERSATION_TURN_LIMIT_EXPORT_OR_NEW":
+      return "Konuşma tur sınırına ulaşıldı. Dışa aktarıp yeni bir konuşma başlatabilirsiniz.";
+    case "LOCAL_STT_NOT_INSTALLED":
+      return "Yerel ses çözümleme (Whisper) bu cihazda kurulu değil.";
+    case "LOCAL_API_UNREACHABLE":
+      return "Yerel Studio sunucusuna (127.0.0.1) bağlanılamadı.";
+    default:
+      return "İşlem sırasında yerel bir hata oluştu. Lütfen tekrar deneyin.";
+  }
+}

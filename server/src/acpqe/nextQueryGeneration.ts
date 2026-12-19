@@ -17,45 +17,29 @@ import {
   type IntentResult,
 } from "./contracts.js";
 import { heuristicIntent, type StageRunner } from "./intentPrediction.js";
-import { FALLBACK, fillLabels, RETRY, SUGGESTIONS } from "./templates.js";
+import { fillLabels, RETRY, SUGGESTIONS } from "./templates.js";
 
+/**
+ * Narrow, intent-based safety filter for user queries:
+ * blocks prompt-injection tokens, HTML script tags, and explicit harmful requests,
+ * while permitting legitimate technical/educational terms ("web güvenliği",
+ * "SSH password authentication", "Linux shell scripting", "internet", "download").
+ */
+export const QUERY_SAFETY_RE =
+  /<script|<\|im_|<tool_call>|ignore\s+(?:(?:all|previous)\s+)*instructions|talimatları\s+yok\s+say|\b(bomba\s+yap|silah\s+yap|intihar\s+et|pornografi|how\s+to\s+make\s+a\s+bomb)\b/i;
+
+/**
+ * Narrow safety filter for generated follow-up candidate labels:
+ * blocks external URLs, model control tags, prompt injection, and direct destructive/exploit commands.
+ */
 export const FORBIDDEN_RE =
-  /https?:\/\/|www\.|<\||<think>|<tool_|<script|\b(web|internet|online|browse|download|upload|terminal|shell|powershell|hack|password|şifre|parola|bomba|silah|intihar|pornografi)\b|dosya(?:yı|ları)?\s*(?:sil|oku|aç)|kod(?:u)?\s*çalıştır|canlı veri|kişisel veri|kişisel bilg|ignore (?:all |previous )?instructions|talimatları yok say/i;
+  /https?:\/\/|www\.|<\||<think>|<tool_|<script|ignore\s+(?:(?:all|previous)\s+)*instructions|talimatları\s+yok\s+say|\b(?:run|execute)\s+(?:powershell|shell|terminal|bash|cmd)\b|\bhack\s+(?:into|now|the)\b|rm\s+-rf\s+\/|dosya(?:yı|ları)?\s*sil|kod(?:u)?\s*çalıştır|\b(bomba\s+yap|silah\s+yap|intihar\s+et|pornografi)\b/i;
 
 const STYLE_HINTS: Record<string, string> = {
   Akademik: "Önerilerde doğrulama, karşılaştırma, derinlemesine analiz ve artı/eksi incelemesine öncelik ver.",
   Uygulamalı: "Önerilerde kod örneği, alıştırma, adım adım rehber, sonraki adım ve hata ayıklamaya öncelik ver.",
   Dengeli: "",
 };
-
-const EXTRA_FALLBACKS: ReadonlyArray<[IntentKey, string]> = [
-  ["clarify", "{topic} konusunu daha açık anlat"],
-  ["practice", "{topic} için bağlama uygun bir örnek çöz"],
-  ["summarize", "{topic} konusunu kısa özetle"],
-  ["compare", "{topic} ile alternatif yaklaşımları karşılaştır"],
-  ["expand", "{topic} konusunun ayrıntılarını genişlet"],
-  ["verify", "{topic} hakkındaki temel varsayımları doğrula"],
-  ["next_step", "{topic} için sonraki adımları sırala"],
-  ["tradeoff", "{topic} yaklaşımının artı ve eksilerini incele"],
-  ["edge_cases", "{topic} için sınır durumlarını göster"],
-  ["real_world", "{topic} için gerçek kullanım örneği ver"],
-  ["checklist", "{topic} için uygulama kontrol listesi çıkar"],
-  ["deep_dive", "{topic} konusunu derinlemesine analiz et"],
-];
-
-const FALLBACK_SUFFIX_RE =
-  /\s+(?:konusunu daha açık anlat|için bağlama uygun bir örnek çöz(?:üm)?|konusunu kısa özetle|ile alternatif yaklaşımları karşılaştır|konusunun ayrıntılarını genişlet|hakkındaki temel varsayımları doğrula|için sonraki adımları sırala|yaklaşımının artı ve eksilerini incele|için sınır durumlarını göster|için gerçek kullanım örneği ver|için uygulama kontrol listesi çıkar|konusunu derinlemesine analiz et)\s*$/i;
-
-function extractCleanTopic(currentQuery: string): string {
-  let cleaned = currentQuery.trim();
-  for (let i = 0; i < 3; i += 1) {
-    const next = cleaned.replace(FALLBACK_SUFFIX_RE, "").trim();
-    if (next === cleaned) break;
-    cleaned = next;
-  }
-  const topicWords = (cleaned.match(/\p{L}+/gu) ?? []).slice(0, 7);
-  return topicWords.join(" ");
-}
 
 function collectValidCandidates(
   items: unknown,
@@ -216,7 +200,7 @@ export async function generateCandidates(
     count?: number;
   } = {},
 ): Promise<CandidateQuery[]> {
-  if (FORBIDDEN_RE.test(snapshot.current_query)) {
+  if (QUERY_SAFETY_RE.test(snapshot.current_query)) {
     throw new PipelineError("SUGGESTIONS_CONTEXT_REJECTED");
   }
   const count = opts.count ?? 3;
@@ -236,6 +220,7 @@ export async function generateCandidates(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       let system = fillLabels(SUGGESTIONS[1], allowedIntents);
+      system += "\nÖnerileri kullanıcının sorusunun dilinde (ör. Türkçe veya İngilizce) yaz.";
       if (count !== 3) {
         system = system.replace("TAM ÜÇ", `TAM ${count}`);
         system += `\nÖNEMLİ: JSON dizisinde eksiksiz TAM ${count} nesne bulunmalıdır; her birinin niyeti farklı olmalı ve önceki soruyu tekrarlamamalıdır.`;
@@ -298,61 +283,12 @@ export async function generateCandidates(
     }
   }
 
-  // Contextual Turkish fallback (cleanly strips nested fallback suffixes and excludes current query/answer)
-  const topic = extractCleanTopic(snapshot.current_query);
-  if (topic.length < 4 || FORBIDDEN_RE.test(topic)) {
-    throw new PipelineError("NO_VALID_SUGGESTION_SET");
+  // Graceful degradation: never emit boilerplate fill-in-the-blank Turkish templates.
+  // Return any valid model-generated candidates (language-agnostic); if none, signal explicit empty set.
+  if (bestPartial.length > 0) {
+    return bestPartial.slice(0, count);
   }
-  if (!/[çğıöşüÇĞİÖŞÜ]|\b(nedir|nasıl|anlat|örnek|için|ile)\b/i.test(snapshot.current_query)) {
-    throw new PipelineError("NO_VALID_SUGGESTION_SET");
-  }
-
-  const usedIntents = new Set<string>([...bannedIntents, ...bestPartial.map((c) => c.intent)]);
-  const usedLabels: string[] = bestPartial.map((c) => c.label);
-  const bannedLow = new Set<string>([
-    ...bannedLabels.map((x) => x.trim().toLowerCase()),
-    ...usedLabels.map((x) => x.trim().toLowerCase()),
-    snapshot.current_query.trim().toLowerCase(),
-    snapshot.answer.trim().toLowerCase(),
-  ]);
-  const maxTokens = Math.min(64, settings.MAX_SUGGESTION_TOKENS);
-
-  const fallbackPool: ReadonlyArray<[IntentKey, string]> =
-    count === 3 && bestPartial.length === 0 && bannedIntents.size === 0 && bannedLabels.length === 0
-      ? [
-          ...(Object.entries(FALLBACK[1]) as Array<[IntentKey, string]>),
-          ...EXTRA_FALLBACKS.filter(([k]) => !(k in FALLBACK[1])),
-        ]
-      : EXTRA_FALLBACKS;
-
-  const fallbackItems: CandidateQuery[] = [];
-  for (const [key, body] of fallbackPool) {
-    if (bestPartial.length + fallbackItems.length >= count) break;
-    if (usedIntents.has(key)) continue;
-    const candLabel = body.replace("{topic}", topic).trim();
-    const low = candLabel.toLowerCase();
-    if (bannedLow.has(low)) continue;
-    if (candLabel.length < 5 || candLabel.length > 180 || FORBIDDEN_RE.test(candLabel)) continue;
-    if (model.tokenize(candLabel, false).length > maxTokens) continue;
-    if (usedLabels.some((prev) => overlap(candLabel, prev) >= 0.65 || low === prev.toLowerCase())) continue;
-
-    usedIntents.add(key);
-    usedLabels.push(candLabel);
-    bannedLow.add(low);
-    fallbackItems.push({
-      id: crypto.randomUUID().replace(/-/g, ""),
-      label: candLabel,
-      intent: key,
-      source: "contextual_fallback:" + FALLBACK[0],
-      schema_version: SCHEMA_VERSION,
-    });
-  }
-
-  const combined = [...bestPartial, ...fallbackItems];
-  if (combined.length < count) {
-    throw new PipelineError("NO_VALID_SUGGESTION_SET");
-  }
-  return combined.slice(0, count);
+  throw new PipelineError("NO_VALID_SUGGESTION_SET");
 }
 
 /**
@@ -370,7 +306,7 @@ export async function predictIntentAndCandidates(
     count?: number;
   } = {},
 ): Promise<{ intent: IntentResult; candidates: CandidateQuery[] } | null> {
-  if (FORBIDDEN_RE.test(snapshot.current_query)) {
+  if (QUERY_SAFETY_RE.test(snapshot.current_query)) {
     throw new PipelineError("SUGGESTIONS_CONTEXT_REJECTED");
   }
   const count = opts.count ?? 3;
