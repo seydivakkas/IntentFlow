@@ -5,6 +5,20 @@
 import type { ContextAnalysisResponse, RuntimeStats } from "../../../shared/types.js";
 import type { OllamaToolDef } from "../llm/types.js";
 
+const TOOL_INTENT_RE =
+  /\b(bağlam|baglam|fidelity|sadakat|doluluk|topoloji|sıkıştırma|sikistirma|bütçe|butce|metrik|p95|gecikme|latency|token\/sn|tok\/s|aktif model|çalışma zamanı|calisma zamani|runtime|engellenen|önceki mesaj|onceki mesaj|geçmiş|gecmis|daha önce|daha once|ne konuştuk|ne konustuk|history|previous message|earlier|hesapla|calculate|evaluate|sqrt|log10|log2|pow|araç|arac|tool)\b|\d+\s*[+\-*/^%]\s*\d+/i;
+
+/**
+ * Lazy / intent-gated local tool routing: only attach the 4 tool JSON schemas
+ * when the user query plausibly requires context inspection, runtime metrics,
+ * conversation history search, or deterministic math evaluation.
+ */
+export function shouldAttachLocalTools(query: string): boolean {
+  const clean = String(query ?? "").trim();
+  if (!clean) return false;
+  return TOOL_INTENT_RE.test(clean);
+}
+
 export const LOCAL_TOOLS: OllamaToolDef[] = [
   {
     type: "function",

@@ -61,6 +61,104 @@ export function newRequestKey(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export interface StreamTurnHandlers {
+  onToken?: (delta: string) => void;
+  onAnswer?: (payload: {
+    turn_id: string;
+    user_text: string;
+    assistant_text: string;
+    metrics: Record<string, unknown>;
+  }) => void;
+  onComplete?: (turn: TurnResponse) => void;
+}
+
+async function streamTurn(path: string, body: unknown, handlers: StreamTurnHandlers): Promise<TurnResponse | null> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: "POST",
+      headers: {
+        "x-intentflow-client": "local",
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new LocalApiError("LOCAL_API_UNREACHABLE", 0);
+  }
+
+  if (!res.ok) {
+    const text = await res.text();
+    let code = `HTTP_${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as Partial<ApiErrorBody>;
+      if (parsed?.error_code) code = parsed.error_code;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new LocalApiError(code, res.status);
+  }
+
+  if (!res.body) {
+    throw new LocalApiError("STREAM_UNAVAILABLE", 0);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let completed: TurnResponse | null = null;
+
+  const dispatchBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+    if (eventName === "token" && payload && typeof payload === "object") {
+      const delta = String((payload as { delta?: unknown }).delta ?? "");
+      if (delta) handlers.onToken?.(delta);
+    } else if (eventName === "answer" && payload && typeof payload === "object") {
+      handlers.onAnswer?.(
+        payload as { turn_id: string; user_text: string; assistant_text: string; metrics: Record<string, unknown> },
+      );
+    } else if (eventName === "complete" && payload && typeof payload === "object") {
+      completed = payload as TurnResponse;
+      handlers.onComplete?.(completed);
+    } else if (eventName === "error" && payload && typeof payload === "object") {
+      const code = String((payload as { error_code?: unknown }).error_code ?? "LOCAL_PIPELINE_ERROR");
+      throw new LocalApiError(code, 400);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sep = buffer.indexOf("\n\n");
+    while (sep !== -1) {
+      const block = buffer.slice(0, sep);
+      buffer = buffer.slice(sep + 2);
+      if (block.trim()) dispatchBlock(block);
+      sep = buffer.indexOf("\n\n");
+    }
+  }
+  if (buffer.trim()) dispatchBlock(buffer);
+  return completed;
+}
+
 export const api = {
   health: () => request<HealthResponse>("GET", "/v1/health"),
   config: () => request<ConfigView>("GET", "/v1/config"),
@@ -76,6 +174,18 @@ export const api = {
       `/v1/conversations/${cid}/messages`,
       images && images.length > 0 ? { query, request_key, images } : { query, request_key },
     ),
+  sendMessageStream: (
+    cid: string,
+    query: string,
+    request_key: string,
+    handlers: StreamTurnHandlers,
+    images?: string[],
+  ) =>
+    streamTurn(
+      `/v1/conversations/${cid}/messages/stream`,
+      images && images.length > 0 ? { query, request_key, images } : { query, request_key },
+      handlers,
+    ),
   generateImage: (prompt: string) =>
     request<{ image_base64: string; model: string }>("POST", "/v1/images/generate", { prompt }),
   speechStatus: () => request<{ available: boolean; engine: string | null }>("GET", "/v1/speech/status"),
@@ -83,6 +193,8 @@ export const api = {
     request<{ text: string; model: string }>("POST", "/v1/speech/transcribe", { audio_base64 }),
   executeSuggestion: (cid: string, sid: string, request_key: string) =>
     request<TurnResponse>("POST", `/v1/conversations/${cid}/suggestions/${sid}/execute`, { request_key }),
+  executeSuggestionStream: (cid: string, sid: string, request_key: string, handlers: StreamTurnHandlers) =>
+    streamTurn(`/v1/conversations/${cid}/suggestions/${sid}/execute/stream`, { request_key }, handlers),
   previewSuggestion: (cid: string, sid: string) =>
     request<PreviewResponse>("GET", `/v1/conversations/${cid}/suggestions/${sid}/preview`),
   refreshSuggestions: (

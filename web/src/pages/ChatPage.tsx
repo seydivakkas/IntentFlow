@@ -80,6 +80,9 @@ export const ChatPage: React.FC = () => {
   >([]);
   const [listening, setListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [streamingUserText, setStreamingUserText] = useState<string | null>(null);
+  const [streamingAssistantText, setStreamingAssistantText] = useState<string>("");
+  const [streamingStageNote, setStreamingStageNote] = useState<string | null>(null);
 
   const plusWrapRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -186,11 +189,29 @@ export const ChatPage: React.FC = () => {
     if (!cid || !queryToSend || busy) return;
     const imgs = attachedImages.map((img) => img.dataUrl);
     setPreviewPrompt(null);
-    setBusyState(true, `${mName} yanıt ve takip önerileri üretiyor...`);
+    setInput("");
+    setAttachedImages([]);
+    setStreamingUserText(queryToSend);
+    setStreamingAssistantText("");
+    setStreamingStageNote(`${mName} yanıt üretiyor...`);
+    setBusyState(true, `${mName} yanıt üretiyor...`);
     try {
-      await api.sendMessage(cid, queryToSend, newRequestKey(), imgs.length > 0 ? imgs : undefined);
-      setInput("");
-      setAttachedImages([]);
+      await api.sendMessageStream(
+        cid,
+        queryToSend,
+        newRequestKey(),
+        {
+          onToken: (delta) => {
+            setStreamingAssistantText((prev) => prev + delta);
+          },
+          onAnswer: (payload) => {
+            setStreamingAssistantText(payload.assistant_text);
+            setStreamingStageNote("Yanıt hazır; takip önerileri arka planda hazırlanıyor...");
+            setBusyState(true, "Yanıt hazır; takip önerileri hazırlanıyor...");
+          },
+        },
+        imgs.length > 0 ? imgs : undefined,
+      );
       await refreshAll(cid);
     } catch (err) {
       const code = err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR";
@@ -202,6 +223,9 @@ export const ChatPage: React.FC = () => {
         showToast(`Yanıt alınamadı: ${code}`);
       }
     } finally {
+      setStreamingUserText(null);
+      setStreamingAssistantText("");
+      setStreamingStageNote(null);
       setBusyState(false);
     }
   };
@@ -438,13 +462,28 @@ export const ChatPage: React.FC = () => {
   const executeCard = async (card: RankedSuggestionCard) => {
     if (!cid || busy) return;
     setPreviewPrompt(null);
-    setBusyState(true, "Öneri genişletiliyor ve yerel modelde çalıştırılıyor...");
+    setStreamingUserText(card.label);
+    setStreamingAssistantText("");
+    setStreamingStageNote("Öneri genişletildi; yerel model yanıt akışı başlatılıyor...");
+    setBusyState(true, "Öneri genişletildi; yerel model yanıt akışı başlatılıyor...");
     try {
-      await api.executeSuggestion(cid, card.id, newRequestKey());
+      await api.executeSuggestionStream(cid, card.id, newRequestKey(), {
+        onToken: (delta) => {
+          setStreamingAssistantText((prev) => prev + delta);
+        },
+        onAnswer: (payload) => {
+          setStreamingAssistantText(payload.assistant_text);
+          setStreamingStageNote("Yanıt hazır; yeni takip önerileri hazırlanıyor...");
+          setBusyState(true, "Yanıt hazır; yeni takip önerileri hazırlanıyor...");
+        },
+      });
       await refreshAll(cid);
     } catch (err) {
       showToast(`Çalıştırma hatası: ${err instanceof LocalApiError ? err.code : "LOCAL_API_ERROR"}`);
     } finally {
+      setStreamingUserText(null);
+      setStreamingAssistantText("");
+      setStreamingStageNote(null);
       setBusyState(false);
     }
   };
@@ -664,7 +703,7 @@ export const ChatPage: React.FC = () => {
         <div className={`if-chat-layout ${inspectorOpen ? "with-inspector" : ""}`}>
           <div className="if-stack if-chat-main">
             {/* Messages Thread — DESIGN.md Section 3: Right User vs Left Assistant, role="log" aria-live="polite" */}
-            {messages.length === 0 ? (
+            {messages.length === 0 && streamingUserText === null ? (
               <div className="if-panel" style={{ textAlign: "center", padding: "32px 20px" }}>
                 <h2 style={{ margin: "0 0 6px", fontSize: "1.125rem" }}>{mName} Çalışma Alanı</h2>
                 <p className="if-muted" style={{ margin: 0 }}>
@@ -749,6 +788,31 @@ export const ChatPage: React.FC = () => {
                     </article>
                   );
                 })}
+                {streamingUserText !== null && (
+                  <>
+                    <article className="if-msg user gap-diff" aria-label="Gönderilen mesajınız">
+                      <div className="if-between">
+                        <span className="if-msg-sender">Sen</span>
+                        <span className="if-msg-time mono">şimdi</span>
+                      </div>
+                      <div className="if-msg-body">{streamingUserText}</div>
+                    </article>
+                    <article className="if-msg assistant gap-diff" aria-label="Canlı asistan yanıtı">
+                      <div className="if-between">
+                        <span className="if-msg-sender">Asistan · {mName}</span>
+                        <span className="if-msg-time mono">akış</span>
+                      </div>
+                      <div className="if-msg-body">
+                        {streamingAssistantText || streamingStageNote || "Yanıt bekleniyor..."}
+                      </div>
+                      {streamingAssistantText && streamingStageNote && (
+                        <div className="if-muted mono" style={{ fontSize: "0.75rem", marginTop: 8 }}>
+                          {streamingStageNote}
+                        </div>
+                      )}
+                    </article>
+                  </>
+                )}
               </div>
             )}
 

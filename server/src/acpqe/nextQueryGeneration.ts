@@ -16,7 +16,7 @@ import {
   type ContextSnapshot,
   type IntentResult,
 } from "./contracts.js";
-import type { StageRunner } from "./intentPrediction.js";
+import { heuristicIntent, type StageRunner } from "./intentPrediction.js";
 import { FALLBACK, fillLabels, RETRY, SUGGESTIONS } from "./templates.js";
 
 export const FORBIDDEN_RE =
@@ -353,4 +353,129 @@ export async function generateCandidates(
     throw new PipelineError("NO_VALID_SUGGESTION_SET");
   }
   return combined.slice(0, count);
+}
+
+/**
+ * Fused M02 + M03 in a single structured-JSON LLM call.
+ * Returns null if the model output does not match the fused contract (caller falls back to separate M02 + M03).
+ */
+export async function predictIntentAndCandidates(
+  snapshot: ContextSnapshot,
+  model: ModelAdapter,
+  settings: RuntimeConfigData,
+  run: StageRunner,
+  opts: {
+    threshold?: number;
+    style?: string;
+    count?: number;
+  } = {},
+): Promise<{ intent: IntentResult; candidates: CandidateQuery[] } | null> {
+  if (FORBIDDEN_RE.test(snapshot.current_query)) {
+    throw new PipelineError("SUGGESTIONS_CONTEXT_REJECTED");
+  }
+  const count = opts.count ?? 3;
+  const style = opts.style ?? "Dengeli";
+  const thr = Math.max(0, Math.min(1, Number(opts.threshold ?? 0.6)));
+  const base = heuristicIntent(snapshot);
+
+  const schema: Record<string, unknown> = {
+    type: "object",
+    properties: {
+      current: { type: "string", enum: [...INTENTS] },
+      next_intent: { type: "string", enum: [...INTENTS] },
+      confidence: { type: "number" },
+      candidates: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string" },
+            intent: { type: "string", enum: [...INTENTS] },
+          },
+          required: ["label", "intent"],
+        },
+      },
+    },
+    required: ["current", "next_intent", "confidence", "candidates"],
+  };
+
+  const hint = STYLE_HINTS[style] ?? "";
+  const system = [
+    `Verilen sohbet bağlamına göre TEK BİR geçerli JSON nesnesi üret.`,
+    `Alanlar: "current" (mevcut niyet), "next_intent" (muhtemel sonraki niyet), "confidence" (0..1 sayı), "candidates" (TAM ${count} adet farklı niyetli, kısa ve bağlama özgü takip sorusu nesnesi: {"label": "...", "intent": "..."}).`,
+    `İzinli niyet etiketleri: ${INTENTS.join(", ")}.`,
+    `Her takip sorusu kullanıcının dilinde olmalı, önceki soruyu veya yanıtı tekrarlamamalı ve 5-160 karakter arası olmalıdır.`,
+    hint,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  let raw: Awaited<ReturnType<StageRunner>>;
+  try {
+    raw = await run(
+      "intent_and_candidates",
+      [
+        { role: "system", content: system },
+        { role: "user", content: snapshot.summary },
+      ],
+      "suggestions",
+      { format: schema },
+    );
+  } catch {
+    return null;
+  }
+
+  const parsed = strictJson(raw.text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  const rec = parsed as Record<string, unknown>;
+  const cur = rec.current;
+  const nxt = rec.next_intent;
+  const conf = rec.confidence;
+
+  let intent: IntentResult = base;
+  if (
+    typeof cur === "string" &&
+    typeof nxt === "string" &&
+    INTENT_SET.has(cur) &&
+    INTENT_SET.has(nxt) &&
+    typeof conf === "number" &&
+    Number.isFinite(conf) &&
+    conf >= thr &&
+    conf <= 1
+  ) {
+    intent = {
+      current: cur as IntentKey,
+      next_intent: nxt as IntentKey,
+      confidence: conf,
+      features: {
+        keyword_hits: base.features.keyword_hits,
+        threshold: thr,
+        score_is_calibrated_probability: false,
+      },
+      source: "local_qwen",
+      schema_version: SCHEMA_VERSION,
+    };
+  }
+
+  const salvaged = collectValidCandidates(
+    rec.candidates,
+    snapshot,
+    model,
+    settings,
+    "local_qwen",
+    count,
+    new Set(),
+    [],
+  );
+
+  if (salvaged.length === count) {
+    return { intent, candidates: salvaged };
+  }
+  if (salvaged.length === 0) {
+    return null;
+  }
+  // Return partial valid candidates directly if >= 1 without paying another LLM round-trip
+  return { intent, candidates: salvaged };
 }

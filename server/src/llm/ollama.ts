@@ -11,7 +11,7 @@ import type { LoadMetrics, LocalModelItem, RuntimeConfigData } from "../../../sh
 import { FoundationError } from "../acpqe/contracts.js";
 import { computeConfigHash } from "../config.js";
 import { blockedAttempts } from "../offline.js";
-import type { ChatMessage, GenerationResult, ModelAdapter, OllamaToolCall, OllamaToolDef } from "./types.js";
+import type { ChatMessage, GenerateOptions, GenerationResult, ModelAdapter, OllamaToolCall } from "./types.js";
 
 export const OLLAMA_HOST = "127.0.0.1";
 export const OLLAMA_PORT = 11434;
@@ -112,6 +112,137 @@ function ollamaRequest(
   });
 }
 
+interface StreamChatOutput {
+  content: string;
+  tool_calls: unknown[];
+  prompt_eval_count?: number;
+  eval_count?: number;
+  done_reason?: string;
+  load_duration?: number;
+  ttft_ms: number | null;
+}
+
+function ollamaStreamChat(
+  body: Record<string, unknown>,
+  onToken: (delta: string) => void,
+  startTime: number,
+  timeoutMs = 300_000,
+): Promise<StreamChatOutput> {
+  return new Promise((resolve, reject) => {
+    const payload = Buffer.from(JSON.stringify(body), "utf8");
+    const req = http.request(
+      {
+        hostname: OLLAMA_HOST,
+        port: OLLAMA_PORT,
+        path: "/api/chat",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": payload.byteLength,
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const statusCode = res.statusCode ?? 500;
+        if (statusCode >= 400) {
+          const errChunks: Buffer[] = [];
+          res.on("data", (c: Buffer) => errChunks.push(c));
+          res.on("end", () => {
+            const rawErr = Buffer.concat(errChunks).toString("utf8");
+            if (/image input is not supported|mmproj|does not support vision/i.test(rawErr)) {
+              reject(new FoundationError("VISION_NOT_SUPPORTED_BY_MODEL"));
+              return;
+            }
+            reject(new FoundationError("OLLAMA_API_ERROR"));
+          });
+          return;
+        }
+
+        let buf = "";
+        let totalBytes = 0;
+        let content = "";
+        const toolCalls: unknown[] = [];
+        let promptEvalCount: number | undefined;
+        let evalCount: number | undefined;
+        let doneReason: string | undefined;
+        let loadDuration: number | undefined;
+        let ttftMs: number | null = null;
+
+        const processLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          let obj: Record<string, unknown>;
+          try {
+            obj = JSON.parse(trimmed) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          const msg = obj.message && typeof obj.message === "object" ? (obj.message as Record<string, unknown>) : null;
+          if (msg) {
+            const delta = typeof msg.content === "string" ? msg.content : "";
+            if (delta) {
+              if (ttftMs === null) {
+                ttftMs = Number((performance.now() - startTime).toFixed(3));
+              }
+              content += delta;
+              onToken(delta);
+            }
+            if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+              toolCalls.push(...msg.tool_calls);
+            }
+          }
+          if (obj.done === true) {
+            if (typeof obj.prompt_eval_count === "number") promptEvalCount = obj.prompt_eval_count;
+            if (typeof obj.eval_count === "number") evalCount = obj.eval_count;
+            if (typeof obj.done_reason === "string") doneReason = obj.done_reason;
+            if (typeof obj.load_duration === "number") loadDuration = obj.load_duration;
+          }
+        };
+
+        res.on("data", (chunk: Buffer) => {
+          totalBytes += chunk.byteLength;
+          if (totalBytes > MAX_RESPONSE_BYTES) {
+            req.destroy();
+            reject(new FoundationError("OLLAMA_RESPONSE_TOO_LARGE"));
+            return;
+          }
+          buf += chunk.toString("utf8");
+          let nl = buf.indexOf("\n");
+          while (nl !== -1) {
+            const line = buf.slice(0, nl);
+            buf = buf.slice(nl + 1);
+            processLine(line);
+            nl = buf.indexOf("\n");
+          }
+        });
+
+        res.on("end", () => {
+          if (buf.trim()) processLine(buf);
+          resolve({
+            content,
+            tool_calls: toolCalls,
+            prompt_eval_count: promptEvalCount,
+            eval_count: evalCount,
+            done_reason: doneReason,
+            load_duration: loadDuration,
+            ttft_ms: ttftMs,
+          });
+        });
+      },
+    );
+
+    req.on("timeout", () => {
+      req.destroy();
+      reject(new FoundationError("OLLAMA_UNAVAILABLE"));
+    });
+    req.on("error", () => {
+      reject(new FoundationError("OLLAMA_UNAVAILABLE"));
+    });
+    req.write(payload);
+    req.end();
+  });
+}
+
 export async function listOllamaModels(
   timeoutMs = 3000,
 ): Promise<{ available: boolean; models: LocalModelItem[] }> {
@@ -198,7 +329,7 @@ export class OllamaModel implements ModelAdapter {
   public async generate(
     messages: ChatMessage[],
     purpose: "answer" | "suggestions" | "expanded_prompt" = "answer",
-    opts?: { tools?: OllamaToolDef[] },
+    opts?: GenerateOptions,
   ): Promise<GenerationResult> {
     if (!this.loaded && !(await this.verify())) {
       throw new FoundationError(this.loadError ?? "MODEL_NOT_LOADED");
@@ -207,10 +338,14 @@ export class OllamaModel implements ModelAdapter {
     const rssBefore = process.memoryUsage().rss;
     const start = performance.now();
 
-    const limit =
+    const defaultLimit =
       purpose === "suggestions"
         ? Math.floor(this.settings.MAX_SUGGESTION_TOKENS)
         : Math.floor(this.settings.MAX_RESPONSE_TOKENS);
+    const limit =
+      typeof opts?.maxTokensOverride === "number" && opts.maxTokensOverride > 0
+        ? Math.floor(opts.maxTokensOverride)
+        : defaultLimit;
 
     const options: Record<string, number> = {
       temperature:
@@ -266,48 +401,76 @@ export class OllamaModel implements ModelAdapter {
       throw new FoundationError("VISION_NOT_SUPPORTED_BY_MODEL");
     }
 
+    const useStream = typeof opts?.onToken === "function";
     const body: Record<string, unknown> = {
       model: this.modelName,
       messages: formattedMessages,
-      stream: false,
+      stream: useStream,
       think: false,
+      keep_alive: "15m",
       options,
     };
     if (wantsTools && (caps.length === 0 || caps.includes("tools"))) {
       body.tools = opts!.tools;
     }
+    if (opts?.format) {
+      body.format = opts.format;
+    }
 
-    const data = await ollamaRequest("POST", "/api/chat", body, 300_000);
+    let rawContent = "";
+    let rawToolCalls: unknown[] = [];
+    let promptEvalCount: number | undefined;
+    let evalCount: number | undefined;
+    let doneReason = "stop";
+    let loadNs: number | undefined;
+    let ttftMs: number | null = null;
+
+    if (useStream) {
+      const streamed = await ollamaStreamChat(body, opts!.onToken!, start, 300_000);
+      rawContent = streamed.content;
+      rawToolCalls = streamed.tool_calls;
+      promptEvalCount = streamed.prompt_eval_count;
+      evalCount = streamed.eval_count;
+      doneReason = streamed.done_reason ?? "stop";
+      loadNs = streamed.load_duration;
+      ttftMs = streamed.ttft_ms;
+    } else {
+      const data = await ollamaRequest("POST", "/api/chat", body, 300_000);
+      const msgObj = (data.message && typeof data.message === "object" ? data.message : {}) as Record<string, unknown>;
+      rawContent = String(msgObj.content ?? "");
+      rawToolCalls = Array.isArray(msgObj.tool_calls) ? msgObj.tool_calls : [];
+      if (typeof data.prompt_eval_count === "number") promptEvalCount = data.prompt_eval_count;
+      if (typeof data.eval_count === "number") evalCount = data.eval_count;
+      doneReason = String(data.done_reason ?? "stop");
+      if (typeof data.load_duration === "number") loadNs = data.load_duration;
+    }
+
     const elapsedMs = performance.now() - start;
     const rssAfter = process.memoryUsage().rss;
     const peakRss = Math.max(rssBefore, rssAfter);
 
-    const msgObj = (data.message && typeof data.message === "object" ? data.message : {}) as Record<string, unknown>;
-    const rawContent = String(msgObj.content ?? "");
     const text = rawContent.replace(THINK_BLOCK_RE, "").trim();
 
     const parsedToolCalls: OllamaToolCall[] = [];
-    if (Array.isArray(msgObj.tool_calls)) {
-      for (const tc of msgObj.tool_calls) {
-        if (!tc || typeof tc !== "object") continue;
-        const fn = (tc as Record<string, unknown>).function;
-        if (!fn || typeof fn !== "object") continue;
-        const fnRec = fn as Record<string, unknown>;
-        const name = String(fnRec.name ?? "").trim();
-        if (!name) continue;
-        let args: Record<string, unknown> = {};
-        if (fnRec.arguments && typeof fnRec.arguments === "object" && !Array.isArray(fnRec.arguments)) {
-          args = fnRec.arguments as Record<string, unknown>;
-        } else if (typeof fnRec.arguments === "string") {
-          try {
-            const p = JSON.parse(fnRec.arguments);
-            if (p && typeof p === "object" && !Array.isArray(p)) args = p as Record<string, unknown>;
-          } catch {
-            args = {};
-          }
+    for (const tc of rawToolCalls) {
+      if (!tc || typeof tc !== "object") continue;
+      const fn = (tc as Record<string, unknown>).function;
+      if (!fn || typeof fn !== "object") continue;
+      const fnRec = fn as Record<string, unknown>;
+      const name = String(fnRec.name ?? "").trim();
+      if (!name) continue;
+      let args: Record<string, unknown> = {};
+      if (fnRec.arguments && typeof fnRec.arguments === "object" && !Array.isArray(fnRec.arguments)) {
+        args = fnRec.arguments as Record<string, unknown>;
+      } else if (typeof fnRec.arguments === "string") {
+        try {
+          const p = JSON.parse(fnRec.arguments);
+          if (p && typeof p === "object" && !Array.isArray(p)) args = p as Record<string, unknown>;
+        } catch {
+          args = {};
         }
-        parsedToolCalls.push({ function: { name, arguments: args } });
       }
+      parsedToolCalls.push({ function: { name, arguments: args } });
     }
 
     if (!text && parsedToolCalls.length === 0) {
@@ -315,19 +478,17 @@ export class OllamaModel implements ModelAdapter {
     }
 
     const promptTokens =
-      typeof data.prompt_eval_count === "number" && data.prompt_eval_count > 0
-        ? Math.floor(data.prompt_eval_count)
+      typeof promptEvalCount === "number" && promptEvalCount > 0
+        ? Math.floor(promptEvalCount)
         : this.tokenize(JSON.stringify(messages)).length;
     const completionTokens =
-      typeof data.eval_count === "number" && data.eval_count > 0
-        ? Math.floor(data.eval_count)
+      typeof evalCount === "number" && evalCount > 0
+        ? Math.floor(evalCount)
         : this.tokenize(text).length;
 
-    const doneReason = String(data.done_reason ?? "stop");
     const finishReason = doneReason === "stop" ? "stop" : doneReason;
     const tps = Number((completionTokens / Math.max(elapsedMs / 1000, 1e-9)).toFixed(3));
 
-    const loadNs = data.load_duration;
     if (typeof loadNs === "number" && loadNs > 0 && this.loadMetrics) {
       this.loadMetrics.cold_start_ms = Number((loadNs / 1e6).toFixed(3));
     }
@@ -350,6 +511,7 @@ export class OllamaModel implements ModelAdapter {
       completion_tokens: completionTokens,
       total_tokens: promptTokens + completionTokens,
       latency_ms: Number(elapsedMs.toFixed(3)),
+      ...(ttftMs !== null ? { ttft_ms: ttftMs } : {}),
       tokens_per_second_end_to_end: tps,
       finish_reason: finishReason,
       peak_rss_bytes_sampled: peakRss,

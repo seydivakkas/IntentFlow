@@ -41,7 +41,7 @@ import {
 } from "./acpqe/contracts.js";
 import { expandPrompt } from "./acpqe/dynamicPromptExpansion.js";
 import { predictIntent, type StageRunner } from "./acpqe/intentPrediction.js";
-import { generateCandidates } from "./acpqe/nextQueryGeneration.js";
+import { generateCandidates, predictIntentAndCandidates } from "./acpqe/nextQueryGeneration.js";
 import { ANSWER, EXPAND, REGISTRY } from "./acpqe/templates.js";
 import {
   buildDefaultRuntimeConfig,
@@ -53,7 +53,7 @@ import { Database, nowIso, uid, type ConversationRow } from "./db.js";
 import { listLocalGgufFiles, LocalGgufModel } from "./llm/gguf.js";
 import { listOllamaModels, OllamaModel } from "./llm/ollama.js";
 import type { ChatMessage, GenerationResult, ModelAdapter, ToolTraceEntry } from "./llm/types.js";
-import { executeLocalTool, LOCAL_TOOLS } from "./acpqe/localTools.js";
+import { executeLocalTool, LOCAL_TOOLS, shouldAttachLocalTools } from "./acpqe/localTools.js";
 import { blockedAttempts } from "./offline.js";
 
 class AsyncMutex {
@@ -563,7 +563,18 @@ export class Service {
   public async turn(
     cid: string,
     requestKey: string,
-    opts: { query?: string; suggestionId?: string; images?: string[] },
+    opts: {
+      query?: string;
+      suggestionId?: string;
+      images?: string[];
+      onToken?: (delta: string) => void;
+      onAnswerReady?: (payload: {
+        turn_id: string;
+        user_text: string;
+        assistant_text: string;
+        metrics: Record<string, unknown>;
+      }) => void;
+    },
   ): Promise<TurnResponse> {
     const hasQuery = opts.query !== undefined;
     const hasSugg = opts.suggestionId !== undefined;
@@ -656,17 +667,16 @@ export class Service {
       const userId = uid();
       const assistantId = uid();
 
-      // Phase 2: Generate primary answer with optional bounded local tool calling (ADR 0008)
+      // Phase 2: Generate primary answer with optional lazy bounded local tool calling (ADR 0008)
       let answerResult: GenerationResult;
       try {
         const purpose = prep.expanded ? "expanded_prompt" : "answer";
-        const useTools = this.runtimeCfg.tools_enabled !== false;
+        const useTools = this.runtimeCfg.tools_enabled !== false && shouldAttachLocalTools(prep.queryText);
         const convoMessages: ChatMessage[] = [...prep.promptMessages];
-        answerResult = await this.model.generate(
-          convoMessages,
-          purpose,
-          useTools ? { tools: LOCAL_TOOLS } : undefined,
-        );
+        answerResult = await this.model.generate(convoMessages, purpose, {
+          ...(useTools ? { tools: LOCAL_TOOLS } : {}),
+          ...(opts.onToken ? { onToken: opts.onToken } : {}),
+        });
 
         const toolTrace: ToolTraceEntry[] = [];
         let totalPromptTok = Number(answerResult.metrics.prompt_tokens ?? 0);
@@ -701,11 +711,10 @@ export class Service {
               content: JSON.stringify(result),
             });
           }
-          answerResult = await this.model.generate(
-            convoMessages,
-            purpose,
-            round < MAX_TOOL_ROUNDS ? { tools: LOCAL_TOOLS } : undefined,
-          );
+          answerResult = await this.model.generate(convoMessages, purpose, {
+            ...(round < MAX_TOOL_ROUNDS ? { tools: LOCAL_TOOLS } : {}),
+            ...(opts.onToken ? { onToken: opts.onToken } : {}),
+          });
           totalPromptTok += Number(answerResult.metrics.prompt_tokens ?? 0);
           totalCompTok += Number(answerResult.metrics.completion_tokens ?? 0);
           totalLatencyMs += Number(answerResult.metrics.latency_ms ?? 0);
@@ -801,13 +810,23 @@ export class Service {
         { write: true },
       );
 
-      // Phase 4: Run analysis stages (M01 -> M02 -> M03 -> M04)
+      // Notify streaming callers immediately once primary answer is persisted (before M02/M03 runs)
+      if (opts.onAnswerReady) {
+        opts.onAnswerReady({
+          turn_id: tid,
+          user_text: prep.queryText,
+          assistant_text: answerResult.text,
+          metrics: answerResult.metrics,
+        });
+      }
+
+      // Phase 4: Run analysis stages (M01 -> fused M02+M03 or fallback M02 -> M03 -> M04)
       const stageRuns: Array<{ stage: string; result: GenerationResult }> = [];
       const stageErrors: Array<{ stage: string; error_code: string }> = [];
 
-      const runStage: StageRunner = async (stage, rows, purpose) => {
+      const runStage: StageRunner = async (stage, rows, purpose, stageOpts) => {
         try {
-          const result = await this.model.generate(rows, purpose);
+          const result = await this.model.generate(rows, purpose, stageOpts);
           stageRuns.push({ stage, result });
           return result;
         } catch (err) {
@@ -830,12 +849,23 @@ export class Service {
           pinnedMessageIds: prep.pinnedIds,
           intent: prep.priorIntent,
         });
-        intent = await predictIntent(snap, runStage, this.runtimeCfg.intent_threshold);
         const targetCount = Math.max(1, Math.min(5, this.runtimeCfg.NUM_SUGGESTIONS));
-        const proposals = await generateCandidates(snap, intent, this.model, this.runtimeCfg, runStage, {
+        const fused = await predictIntentAndCandidates(snap, this.model, this.runtimeCfg, runStage, {
+          threshold: this.runtimeCfg.intent_threshold,
           style: this.runtimeCfg.suggestion_style,
           count: targetCount,
         });
+        let proposals: CandidateQuery[];
+        if (fused) {
+          intent = fused.intent;
+          proposals = fused.candidates;
+        } else {
+          intent = await predictIntent(snap, runStage, this.runtimeCfg.intent_threshold);
+          proposals = await generateCandidates(snap, intent, this.model, this.runtimeCfg, runStage, {
+            style: this.runtimeCfg.suggestion_style,
+            count: targetCount,
+          });
+        }
         ranked = rankSuggestions(proposals, snap, intent, historyAfterAnswer.stats, {
           weights: this.runtimeCfg.ranking_weights,
           minObservations: this.runtimeCfg.min_observations,

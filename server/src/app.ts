@@ -349,9 +349,58 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
     return service.get(req.params.cid);
   });
 
+  const streamTurnHandler = async (
+    reply: FastifyReply,
+    cid: string,
+    requestKey: string,
+    opts: { query?: string; suggestionId?: string; images?: string[] },
+  ) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+      "X-Content-Type-Options": "nosniff",
+    });
+
+    const writeEvent = (event: string, data: unknown) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const turn = await service.turn(cid, requestKey, {
+        ...opts,
+        onToken: (delta) => writeEvent("token", { delta }),
+        onAnswerReady: (payload) => writeEvent("answer", payload),
+      });
+      writeEvent("complete", turn);
+    } catch (err) {
+      const code =
+        err instanceof PipelineError || err instanceof FoundationError
+          ? err.message
+          : "LOCAL_PIPELINE_ERROR";
+      writeEvent("error", { error_code: code });
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  };
+
   app.post<{ Params: { cid: string } }>("/v1/conversations/:cid/messages", async (req) => {
     const body = parseBody(MessageSchema, req.body);
     return service.turn(req.params.cid, body.request_key, { query: body.query, images: body.images });
+  });
+
+  app.post<{ Params: { cid: string } }>("/v1/conversations/:cid/messages/stream", async (req, reply) => {
+    const body = parseBody(MessageSchema, req.body);
+    await streamTurnHandler(reply, req.params.cid, body.request_key, {
+      query: body.query,
+      images: body.images,
+    });
   });
 
   app.post("/v1/images/generate", async (req) => {
@@ -371,6 +420,14 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
     async (req) => {
       const body = parseBody(ExecuteSchema, req.body);
       return service.turn(req.params.cid, body.request_key, { suggestionId: req.params.sid });
+    },
+  );
+
+  app.post<{ Params: { cid: string; sid: string } }>(
+    "/v1/conversations/:cid/suggestions/:sid/execute/stream",
+    async (req, reply) => {
+      const body = parseBody(ExecuteSchema, req.body);
+      await streamTurnHandler(reply, req.params.cid, body.request_key, { suggestionId: req.params.sid });
     },
   );
 

@@ -40,6 +40,13 @@ export interface GenerationResult {
   tool_calls?: OllamaToolCall[];
 }
 
+export interface GenerateOptions {
+  tools?: OllamaToolDef[];
+  format?: Record<string, unknown> | "json";
+  maxTokensOverride?: number;
+  onToken?: (delta: string) => void;
+}
+
 export interface ModelAdapter {
   readonly isLoaded: boolean;
   loadError: string | null;
@@ -49,7 +56,7 @@ export interface ModelAdapter {
   generate(
     messages: ChatMessage[],
     purpose?: "answer" | "suggestions" | "expanded_prompt",
-    opts?: { tools?: OllamaToolDef[] },
+    opts?: GenerateOptions,
   ): Promise<GenerationResult>;
   close(): void;
 }

@@ -2,7 +2,7 @@
  * M02: Closed 24-category taxonomy, bounded local inference, explicit heuristic fallback.
  */
 import type { IntentKey } from "../../../shared/types.js";
-import type { ChatMessage, GenerationResult } from "../llm/types.js";
+import type { ChatMessage, GenerateOptions, GenerationResult } from "../llm/types.js";
 import { INTENTS, SCHEMA_VERSION, strictJson, words, type ContextSnapshot, type IntentResult } from "./contracts.js";
 import { fillLabels, INTENT } from "./templates.js";
 
@@ -94,6 +94,7 @@ export type StageRunner = (
   stage: string,
   messages: ChatMessage[],
   purpose: "answer" | "suggestions" | "expanded_prompt",
+  opts?: GenerateOptions,
 ) => Promise<GenerationResult>;
 
 export async function predictIntent(

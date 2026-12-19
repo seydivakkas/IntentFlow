@@ -11,6 +11,7 @@ import { createApp } from "../src/app.js";
 import type { ChatMessage, GenerationResult, ModelAdapter } from "../src/llm/types.js";
 import { buildDefaultRuntimeConfig, loadBaseSettings } from "../src/config.js";
 import { blockedAttempts, installOfflineGuard, isLoopbackHost } from "../src/offline.js";
+import { shouldAttachLocalTools } from "../src/acpqe/localTools.js";
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
@@ -575,6 +576,64 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       const answerRun = body.model_runs.find((r: { stage: string }) => r.stage === "answer");
       expect(answerRun?.metadata?.tool_trace).toHaveLength(1);
       expect(answerRun?.metadata?.tool_trace?.[0]?.name).toBe("evaluate_expression");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("applies lazy tool gating and streams token/answer/complete SSE events (unit/stub)", async () => {
+    expect(shouldAttachLocalTools("Binary search nasıl çalışır?")).toBe(false);
+    expect(shouldAttachLocalTools("Explain what a hash table is.")).toBe(false);
+    expect(shouldAttachLocalTools("Şu anki bağlam doluluğu ve fidelity skoru nedir?")).toBe(true);
+    expect(shouldAttachLocalTools("(10 + 5) * 4")).toBe(true);
+
+    const ws = createTempWorkspace();
+    cleanupDirs.push(ws.dir);
+    const baseStub = makeStubModel(ws.configPath);
+    const streamStub: ModelAdapter = {
+      ...baseStub,
+      async generate(messages, purpose = "answer", opts) {
+        if (purpose === "answer" && opts?.onToken) {
+          opts.onToken("Merhaba ");
+          opts.onToken("dünya!");
+        }
+        return baseStub.generate(messages, purpose, opts);
+      },
+    };
+
+    const { app } = await createApp({
+      configPath: ws.configPath,
+      port: PORT,
+      modelOverride: streamStub,
+      skipAutoModel: true,
+      skipOfflineGuard: true,
+    });
+    try {
+      const created = await app.inject({
+        method: "POST",
+        url: "/v1/conversations",
+        headers: localHeaders,
+        payload: { consent: false },
+      });
+      const cid = created.json().id as string;
+
+      const sseRes = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/messages/stream`,
+        headers: localHeaders,
+        payload: {
+          query: "Sadece Türkçe anlat: Binary search nedir?",
+          request_key: crypto.randomUUID().replace(/-/g, ""),
+        },
+      });
+      expect(sseRes.statusCode).toBe(200);
+      expect(sseRes.headers["content-type"]).toContain("text/event-stream");
+      const raw = sseRes.body;
+      expect(raw).toContain("event: token");
+      expect(raw).toContain("event: answer");
+      expect(raw).toContain("event: complete");
+      expect(raw.indexOf("event: token")).toBeLessThan(raw.indexOf("event: answer"));
+      expect(raw.indexOf("event: answer")).toBeLessThan(raw.indexOf("event: complete"));
     } finally {
       await app.close();
     }
