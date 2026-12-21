@@ -501,16 +501,6 @@ describe("Node.js Fastify /v1 API End-to-End, Security & Context Engineering", (
       expect(tBody.truncation?.truncated).toBe(true);
       expect(tBody.truncation?.query_truncated).toBe(true);
       expect(tBody.truncation?.dropped_query_chars).toBeGreaterThan(0);
-
-      // Invalid short speech payload is rejected cleanly with 422 REQUEST_VALIDATION_FAILED
-      const badSpeech = await app.inject({
-        method: "POST",
-        url: "/v1/speech/transcribe",
-        headers: localHeaders,
-        payload: { audio_base64: "short" },
-      });
-      expect(badSpeech.statusCode).toBe(422);
-      expect(badSpeech.json().error_code).toBe("REQUEST_VALIDATION_FAILED");
     } finally {
       await app.close();
     }

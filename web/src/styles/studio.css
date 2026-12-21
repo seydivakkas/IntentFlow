@@ -839,13 +839,13 @@ pre,
 }
 
 .if-msg.user .if-btn-msg-pin {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(15, 23, 42, 0.48);
+  border-color: rgba(255, 255, 255, 0.65);
   color: var(--text-on-user);
 }
 
 .if-msg.user .if-btn-msg-pin:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.72);
   border-color: #FFFFFF;
 }
 

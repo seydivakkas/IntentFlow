@@ -168,4 +168,74 @@ describe("Real Local Ollama Integration (127.0.0.1:11434, NO mocks)", () => {
       await app.close();
     }
   }, 120_000);
+
+  it("tests real Ollama tool calling: positive (context/math query) and negative (plain query with lazy gating)", async () => {
+    const probe = await listOllamaModels(3000);
+    expect(probe.available).toBe(true);
+    const preferred = probe.models.find((m) => m.name === "qwen3.5:4b")?.name ?? probe.models[0].name;
+
+    const ws = createTempWorkspace();
+    cleanupDirs.push(ws.dir);
+    const { app } = await createApp({
+      configPath: ws.configPath,
+      port: PORT,
+      skipAutoModel: true,
+      skipOfflineGuard: true,
+    });
+    try {
+      await app.inject({
+        method: "PUT",
+        url: "/v1/config",
+        headers: localHeaders,
+        payload: {
+          MODEL_PROVIDER: "ollama",
+          OLLAMA_MODEL: preferred,
+          N_GPU_LAYERS: -1,
+          N_CTX: 4096,
+          tools_enabled: true,
+        },
+      });
+      const created = await app.inject({
+        method: "POST",
+        url: "/v1/conversations",
+        headers: localHeaders,
+        payload: { consent: false },
+      });
+      const cid = created.json().id as string;
+
+      // Negative scenario: plain technical question -> lazy gating must NOT attach tools / no tool_trace
+      const negTurn = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/messages`,
+        headers: localHeaders,
+        payload: {
+          query: "Binary search algoritmasının temel fikrini tek cümleyle açıkla.",
+          request_key: crypto.randomUUID().replace(/-/g, ""),
+        },
+      });
+      expect(negTurn.statusCode).toBe(200);
+      const negAnswerRun = negTurn.json().model_runs.find((r: { stage: string }) => r.stage === "answer");
+      expect(negAnswerRun?.metadata?.tool_trace).toBeUndefined();
+
+      // Positive scenario: explicit math tool request -> real Ollama invokes evaluate_expression and produces 3084
+      const posTurn = await app.inject({
+        method: "POST",
+        url: `/v1/conversations/${cid}/messages`,
+        headers: localHeaders,
+        payload: {
+          query: "(1024 * 3) + sqrt(144) işlemini evaluate_expression aracını kullanarak hesapla.",
+          request_key: crypto.randomUUID().replace(/-/g, ""),
+        },
+      });
+      expect(posTurn.statusCode).toBe(200);
+      const posBody = posTurn.json();
+      const posAnswerRun = posBody.model_runs.find((r: { stage: string }) => r.stage === "answer");
+      const trace = posAnswerRun?.metadata?.tool_trace as Array<{ name: string; result: unknown }> | undefined;
+      expect(Array.isArray(trace) && trace.length > 0).toBe(true);
+      expect(trace!.some((t) => t.name === "evaluate_expression")).toBe(true);
+      expect(posBody.messages[posBody.messages.length - 1].content).toContain("3084");
+    } finally {
+      await app.close();
+    }
+  }, 120_000);
 });

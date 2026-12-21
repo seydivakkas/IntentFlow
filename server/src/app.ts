@@ -12,7 +12,6 @@ import { FoundationError, PipelineError } from "./acpqe/contracts.js";
 import { buildDefaultRuntimeConfig, loadBaseSettings } from "./config.js";
 import { Database } from "./db.js";
 import { LocalGgufModel } from "./llm/gguf.js";
-import { generateOllamaImage, getLocalSpeechStatus, transcribeLocalAudio } from "./llm/ollama.js";
 import type { ModelAdapter } from "./llm/types.js";
 import { installOfflineGuard } from "./offline.js";
 import { Service } from "./service.js";
@@ -33,18 +32,6 @@ const MessageSchema = z
     query: z.string().min(1).max(MAX_USER_QUERY_CHARS),
     request_key: z.string().regex(HEX32),
     images: z.array(z.string().max(8_000_000)).max(3).optional(),
-  })
-  .strict();
-
-const ImageGenSchema = z
-  .object({
-    prompt: z.string().min(1).max(4000),
-  })
-  .strict();
-
-const SpeechTranscribeSchema = z
-  .object({
-    audio_base64: z.string().min(64).max(12_000_000),
   })
   .strict();
 
@@ -401,18 +388,6 @@ export async function createApp(opts: CreateAppOptions): Promise<{ app: FastifyI
       query: body.query,
       images: body.images,
     });
-  });
-
-  app.post("/v1/images/generate", async (req) => {
-    const body = parseBody(ImageGenSchema, req.body);
-    return generateOllamaImage(body.prompt);
-  });
-
-  app.get("/v1/speech/status", async () => getLocalSpeechStatus());
-
-  app.post("/v1/speech/transcribe", async (req) => {
-    const body = parseBody(SpeechTranscribeSchema, req.body);
-    return transcribeLocalAudio(body.audio_base64);
   });
 
   app.post<{ Params: { cid: string; sid: string } }>(

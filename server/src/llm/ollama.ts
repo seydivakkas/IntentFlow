@@ -1,12 +1,7 @@
 /**
  * Local loopback-only Ollama adapter (127.0.0.1:11434). Never contacts external networks.
  */
-import { execFile } from "node:child_process";
-import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
-import { promisify } from "node:util";
 import type { LoadMetrics, LocalModelItem, RuntimeConfigData } from "../../../shared/types.js";
 import { FoundationError } from "../acpqe/contracts.js";
 import { computeConfigHash } from "../config.js";
@@ -536,87 +531,5 @@ export class OllamaModel implements ModelAdapter {
 
   public close(): void {
     this.loaded = false;
-  }
-}
-
-const IMAGE_MODEL_RE = /(flux|z-image|sdxl|stable-diffusion|imagen|diffusion)/i;
-
-export async function generateOllamaImage(
-  prompt: string,
-): Promise<{ image_base64: string; model: string }> {
-  const { available, models } = await listOllamaModels(3000);
-  if (!available) {
-    throw new FoundationError("OLLAMA_UNAVAILABLE");
-  }
-  const imgModel = models.find((m) => IMAGE_MODEL_RE.test(m.name));
-  if (!imgModel) {
-    throw new FoundationError("IMAGE_GEN_MODEL_NOT_INSTALLED");
-  }
-  const data = await ollamaRequest(
-    "POST",
-    "/api/generate",
-    { model: imgModel.name, prompt: prompt.trim(), stream: false },
-    300_000,
-  );
-  const rawImg =
-    typeof data.image === "string" && data.image.trim()
-      ? data.image.trim()
-      : Array.isArray(data.images) && typeof data.images[0] === "string"
-        ? data.images[0].trim()
-        : "";
-  if (!rawImg) {
-    throw new FoundationError("IMAGE_GEN_EMPTY_OUTPUT");
-  }
-  return { image_base64: rawImg, model: imgModel.name };
-}
-
-const execFileAsync = promisify(execFile);
-
-async function detectLocalWhisperBin(): Promise<"whisper" | "whisper-cli" | null> {
-  const probe = process.platform === "win32" ? "where.exe" : "which";
-  for (const bin of ["whisper", "whisper-cli"] as const) {
-    try {
-      await execFileAsync(probe, [bin], { timeout: 2000 });
-      return bin;
-    } catch {
-      // continue checking next binary
-    }
-  }
-  return null;
-}
-
-export async function getLocalSpeechStatus(): Promise<{ available: boolean; engine: string | null }> {
-  const bin = await detectLocalWhisperBin();
-  return { available: Boolean(bin), engine: bin };
-}
-
-export async function transcribeLocalAudio(
-  audioBase64: string,
-): Promise<{ text: string; model: string }> {
-  const cleanB64 = String(audioBase64 ?? "")
-    .replace(/^data:audio\/[a-z0-9.+-]+;base64,/i, "")
-    .trim();
-  if (!cleanB64) {
-    throw new FoundationError("INVALID_AUDIO_DATA");
-  }
-  const bin = await detectLocalWhisperBin();
-  if (!bin) {
-    throw new FoundationError("LOCAL_STT_NOT_INSTALLED");
-  }
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "intentflow-stt-"));
-  const wavPath = path.join(tmpDir, "input.wav");
-  try {
-    fs.writeFileSync(wavPath, Buffer.from(cleanB64, "base64"));
-    const args =
-      bin === "whisper"
-        ? [wavPath, "--language", "tr", "--output_format", "txt", "--output_dir", tmpDir, "--fp16", "False"]
-        : ["-f", wavPath, "-l", "tr", "-otxt", "-of", path.join(tmpDir, "input")];
-    await execFileAsync(bin, args, { timeout: 90_000 });
-    const txtPath = path.join(tmpDir, "input.txt");
-    const text = fs.existsSync(txtPath) ? fs.readFileSync(txtPath, "utf8").trim() : "";
-    return { text, model: bin };
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }

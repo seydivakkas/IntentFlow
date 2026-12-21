@@ -328,10 +328,11 @@ export const SettingsPage: React.FC = () => {
           <div className="if-grid-2">
             <div>
               <div className="if-between" style={{ fontSize: 12.5 }}>
-                <label>Temperature</label>
+                <label htmlFor="set-temperature">Temperature</label>
                 <strong className="mono">{draft.TEMPERATURE.toFixed(2)}</strong>
               </div>
               <input
+                id="set-temperature"
                 type="range"
                 min={0}
                 max={2}
@@ -343,10 +344,11 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div>
               <div className="if-between" style={{ fontSize: 12.5 }}>
-                <label>Top-P</label>
+                <label htmlFor="set-top-p">Top-P</label>
                 <strong className="mono">{draft.TOP_P.toFixed(2)}</strong>
               </div>
               <input
+                id="set-top-p"
                 type="range"
                 min={0.05}
                 max={1}
@@ -357,8 +359,9 @@ export const SettingsPage: React.FC = () => {
               />
             </div>
             <div>
-              <label style={{ display: "block", fontSize: 12.5, marginBottom: 4 }}>Seed</label>
+              <label htmlFor="set-seed" style={{ display: "block", fontSize: 12.5, marginBottom: 4 }}>Seed</label>
               <input
+                id="set-seed"
                 type="number"
                 className="if-input mono"
                 min={0}
@@ -368,8 +371,9 @@ export const SettingsPage: React.FC = () => {
               />
             </div>
             <div>
-              <label style={{ display: "block", fontSize: 12.5, marginBottom: 4 }}>Çalışma modu</label>
+              <label htmlFor="set-backend" style={{ display: "block", fontSize: 12.5, marginBottom: 4 }}>Çalışma modu</label>
               <select
+                id="set-backend"
                 className="if-select"
                 value={draft.backend}
                 onChange={(e) => {
@@ -385,10 +389,11 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div>
               <div className="if-between" style={{ fontSize: 12.5 }}>
-                <label>CPU threads (N_THREADS)</label>
+                <label htmlFor="set-threads">CPU threads (N_THREADS)</label>
                 <strong className="mono">{draft.N_THREADS}</strong>
               </div>
               <input
+                id="set-threads"
                 type="range"
                 min={1}
                 max={32}
@@ -403,10 +408,11 @@ export const SettingsPage: React.FC = () => {
               ) : (
                 <>
                   <div className="if-between" style={{ fontSize: 12.5 }}>
-                    <label>GPU layers (N_GPU_LAYERS)</label>
+                    <label htmlFor="set-gpu-layers">GPU layers (N_GPU_LAYERS)</label>
                     <strong className="mono">{draft.N_GPU_LAYERS}</strong>
                   </div>
                   <input
+                    id="set-gpu-layers"
                     type="range"
                     min={-1}
                     max={64}

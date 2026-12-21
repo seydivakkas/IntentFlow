@@ -6,10 +6,7 @@ import {
   PanelRightOpen,
   Plus,
   Pin,
-  Mic,
-  MicOff,
   ImagePlus,
-  Wand2,
   FileText,
   Volume2,
   Square,
@@ -20,7 +17,6 @@ import { LiveInspector } from "../components/LiveInspector";
 import { SuggestionCard } from "../components/SuggestionCard";
 import { useStudio, type SugViewMode } from "../context/StudioContext";
 import { api, LocalApiError, newRequestKey } from "../lib/api";
-import { describeMicError, describeSpeechError, encodeMonoWavBase64 } from "../lib/audio";
 import {
   backendMode,
   dash,
@@ -72,14 +68,9 @@ export const ChatPage: React.FC = () => {
   const [fbPrompt, setFbPrompt] = useState<{ card: RankedSuggestionCard; rating: 1 | -1 } | null>(null);
   const [showJsonTrace, setShowJsonTrace] = useState(false);
 
-  // Modern composer states: + menu, image/file attachments, image-gen mode, voice dictation & TTS
+  // Composer states: + menu (vision image/text file attachments) & browser-local TTS
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [attachedImages, setAttachedImages] = useState<Array<{ id: string; name: string; dataUrl: string }>>([]);
-  const [imageGenMode, setImageGenMode] = useState(false);
-  const [generatedImages, setGeneratedImages] = useState<
-    Array<{ id: string; prompt: string; dataUrl: string; model: string }>
-  >([]);
-  const [listening, setListening] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [streamingUserText, setStreamingUserText] = useState<string | null>(null);
   const [streamingAssistantText, setStreamingAssistantText] = useState<string>("");
@@ -90,8 +81,6 @@ export const ChatPage: React.FC = () => {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
-  const audioRecorderRef = useRef<{ stop: () => Promise<void>; abort: () => void } | null>(null);
 
   useEffect(() => {
     const el = composerRef.current;
@@ -115,8 +104,6 @@ export const ChatPage: React.FC = () => {
 
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
-      audioRecorderRef.current?.abort();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -159,31 +146,6 @@ export const ChatPage: React.FC = () => {
 
   const sendUserQuery = async (text: string) => {
     const clean = text.trim();
-    if (imageGenMode) {
-      if (!clean || busy) return;
-      setBusyState(true, "Yerel model ile görüntü oluşturuluyor...");
-      try {
-        const res = await api.generateImage(clean);
-        const raw = res.image_base64.startsWith("data:")
-          ? res.image_base64
-          : `data:image/png;base64,${res.image_base64}`;
-        setGeneratedImages((prev) => [
-          ...prev,
-          { id: newRequestKey(), prompt: clean, dataUrl: raw, model: res.model },
-        ]);
-        setInput("");
-        setImageGenMode(false);
-        showToast(`Görüntü oluşturuldu (${res.model}).`);
-      } catch (err) {
-        const code = err instanceof LocalApiError ? err.code : "IMAGE_GEN_ERROR";
-        console.warn("[IntentFlow] generateImage error:", code);
-        showToast(friendlyErrorMessage(code, { modelName: mName }));
-      } finally {
-        setBusyState(false);
-      }
-      return;
-    }
-
     const queryToSend = clean || (attachedImages.length > 0 ? "Bu görseli analiz et ve açıkla." : "");
     if (!cid || !queryToSend || busy) return;
     const imgs = attachedImages.map((img) => img.dataUrl);
@@ -267,178 +229,6 @@ export const ChatPage: React.FC = () => {
       }
     };
     reader.readAsText(file, "utf-8");
-  };
-
-  const toggleVoiceInput = async () => {
-    if (listening) {
-      if (audioRecorderRef.current) {
-        const rec = audioRecorderRef.current;
-        audioRecorderRef.current = null;
-        setListening(false);
-        await rec.stop();
-        return;
-      }
-      recognitionRef.current?.stop();
-      setListening(false);
-      return;
-    }
-
-    // 1. Pre-flight microphone permission & hardware check via getUserMedia
-    let micStream: MediaStream | null = null;
-    if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
-      try {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch (err) {
-        showToast(describeMicError(err));
-        return;
-      }
-    }
-
-    // 2. If a local offline Whisper binary is installed, record crisp mono PCM WAV cleanly offline
-    let localSttAvailable = false;
-    try {
-      const st = await api.speechStatus();
-      localSttAvailable = st.available;
-    } catch {
-      localSttAvailable = false;
-    }
-
-    const AudioCtx =
-      typeof window !== "undefined"
-        ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
-        : undefined;
-
-    if (localSttAvailable && micStream && AudioCtx) {
-      try {
-        const ctx = new AudioCtx();
-        if (ctx.state === "suspended") {
-          await ctx.resume();
-        }
-        const source = ctx.createMediaStreamSource(micStream);
-        const processor = ctx.createScriptProcessor(4096, 1, 1);
-        const silentGain = ctx.createGain();
-        silentGain.gain.value = 0;
-
-        const chunks: Float32Array[] = [];
-        const maxSamples = ctx.sampleRate * 45;
-        let recorded = 0;
-
-        processor.onaudioprocess = (ev) => {
-          if (recorded >= maxSamples) return;
-          const ch = ev.inputBuffer.getChannelData(0);
-          chunks.push(new Float32Array(ch));
-          recorded += ch.length;
-        };
-
-        source.connect(processor);
-        processor.connect(silentGain);
-        silentGain.connect(ctx.destination);
-
-        const cleanupAudio = () => {
-          processor.onaudioprocess = null;
-          try {
-            source.disconnect();
-            processor.disconnect();
-            silentGain.disconnect();
-          } catch {
-            // ignore disconnect errors
-          }
-          micStream?.getTracks().forEach((t) => t.stop());
-          void ctx.close().catch(() => undefined);
-        };
-
-        audioRecorderRef.current = {
-          abort: cleanupAudio,
-          stop: async () => {
-            const sampleRate = ctx.sampleRate || 16000;
-            cleanupAudio();
-            const b64 = encodeMonoWavBase64(chunks, sampleRate, 16000);
-            if (!b64) {
-              showToast("Ses kaydı boş; tekrar deneyin.");
-              return;
-            }
-            setBusyState(true, "Ses yerel Whisper motoru ile metne dönüştürülüyor...");
-            try {
-              const res = await api.transcribeAudio(b64);
-              if (res.text) {
-                setInput((prev) => (prev ? `${prev} ${res.text}` : res.text));
-                showToast(`Ses metne dönüştürüldü (${res.model}).`);
-              } else {
-                showToast("Ses kaydında anlaşılır konuşma algılanmadı.");
-              }
-            } catch (err) {
-              const code = err instanceof LocalApiError ? err.code : "SPEECH_ERROR";
-              console.warn("[IntentFlow] transcribeAudio error:", code);
-              showToast(friendlyErrorMessage(code, { modelName: mName }));
-            } finally {
-              setBusyState(false);
-            }
-          },
-        };
-
-        setListening(true);
-        showToast("Yerel ses kaydı başladı... Bitirmek için tekrar mikrofon düğmesine basın.");
-        return;
-      } catch (err) {
-        micStream.getTracks().forEach((t) => t.stop());
-        showToast(describeMicError(err));
-        return;
-      }
-    }
-
-    // Release probe stream before handing microphone to browser SpeechRecognition
-    micStream?.getTracks().forEach((t) => t.stop());
-
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: ((e: { error?: string }) => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: ((e: { error?: string }) => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-    };
-    const Rec = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-    if (!Rec) {
-      showToast("Bu tarayıcıda SpeechRecognition yok; çevrimdışı ses için yerel whisper kurabilirsiniz.");
-      return;
-    }
-    try {
-      const rec = new Rec();
-      rec.lang = "tr-TR";
-      rec.interimResults = false;
-      rec.onresult = (e) => {
-        const transcript = Array.from(e.results)
-          .map((r) => r[0]?.transcript ?? "")
-          .join(" ")
-          .trim();
-        if (transcript) {
-          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-        }
-      };
-      rec.onerror = (e) => {
-        setListening(false);
-        showToast(describeSpeechError(String(e?.error ?? "")));
-      };
-      rec.onend = () => setListening(false);
-      recognitionRef.current = rec;
-      setListening(true);
-      rec.start();
-    } catch (err) {
-      setListening(false);
-      showToast(describeMicError(err));
-    }
   };
 
   const toggleSpeakMessage = (msgId: string, text: string) => {
@@ -1120,30 +910,7 @@ export const ChatPage: React.FC = () => {
               </div>
             )}
 
-            {generatedImages.length > 0 && (
-              <div className="if-stack" style={{ gap: 10 }}>
-                {generatedImages.map((g) => (
-                  <div key={g.id} className="if-panel">
-                    <div className="if-between">
-                      <strong>Oluşturulan Görüntü · {g.model}</strong>
-                      <button
-                        type="button"
-                        className="if-btn if-btn-xs"
-                        onClick={() => setGeneratedImages((prev) => prev.filter((x) => x.id !== g.id))}
-                      >
-                        Kaldır
-                      </button>
-                    </div>
-                    <div className="if-muted" style={{ fontSize: "0.8125rem", marginTop: 4 }}>
-                      İstem: {g.prompt}
-                    </div>
-                    <img src={g.dataUrl} alt={g.prompt} className="if-gen-img" />
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Chat Composer (Sticky Bottom Dock) — + menu (image/gen/file), voice button, visible label & aria-label */}
+            {/* Chat Composer (Sticky Bottom Dock) — + menu (image/file), visible label & aria-label */}
             <div className="if-composer-dock">
               <input
                 ref={imageInputRef}
@@ -1181,7 +948,7 @@ export const ChatPage: React.FC = () => {
               >
                 <div className="if-composer-head">
                   <label htmlFor="chat-composer-input" className="if-composer-label">
-                    {imageGenMode ? "Görüntü oluşturma istemi (yerel Ollama)" : `Mesajınız (${mName})`}
+                    Mesajınız ({mName})
                   </label>
                   {input.length > 0 && (
                     <span className="if-composer-meta">
@@ -1190,22 +957,8 @@ export const ChatPage: React.FC = () => {
                   )}
                 </div>
 
-                {(imageGenMode || attachedImages.length > 0) && (
+                {attachedImages.length > 0 && (
                   <div className="if-attach-strip">
-                    {imageGenMode && (
-                      <span className="if-mode-chip">
-                        <Wand2 size={13} aria-hidden="true" />
-                        <span>Görüntü oluşturma modu</span>
-                        <button
-                          type="button"
-                          className="if-btn if-btn-xs"
-                          aria-label="Görüntü oluşturma modundan çık"
-                          onClick={() => setImageGenMode(false)}
-                        >
-                          <X size={12} aria-hidden="true" />
-                        </button>
-                      </span>
-                    )}
                     {attachedImages.map((img) => (
                       <div key={img.id} className="if-attach-thumb">
                         <img src={img.dataUrl} alt={img.name} />
@@ -1228,7 +981,7 @@ export const ChatPage: React.FC = () => {
                     <button
                       type="button"
                       className="if-btn"
-                      aria-label="Ekle ve mod seç"
+                      aria-label="Görsel veya dosya ekle"
                       aria-expanded={plusMenuOpen}
                       aria-haspopup="menu"
                       disabled={busy}
@@ -1257,19 +1010,6 @@ export const ChatPage: React.FC = () => {
                           className="if-composer-menu-item"
                           onClick={() => {
                             setPlusMenuOpen(false);
-                            setImageGenMode(true);
-                            showToast("Görüntü oluşturma modu açıldı.");
-                          }}
-                        >
-                          <Wand2 size={16} aria-hidden="true" />
-                          <span>Görüntü oluşturma</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="if-composer-menu-item"
-                          onClick={() => {
-                            setPlusMenuOpen(false);
                             fileInputRef.current?.click();
                           }}
                         >
@@ -1286,11 +1026,7 @@ export const ChatPage: React.FC = () => {
                     className="if-textarea"
                     rows={2}
                     style={{ flex: 1, resize: "vertical" }}
-                    placeholder={
-                      imageGenMode
-                        ? "Oluşturmak istediğiniz görüntüyü tarif edin..."
-                        : "Sorunuzu yazın... (Enter: gönder, Shift+Enter: yeni satır)"
-                    }
+                    placeholder="Sorunuzu yazın... (Enter: gönder, Shift+Enter: yeni satır)"
                     value={input}
                     maxLength={config?.MAX_INPUT_CHARS ?? 32000}
                     disabled={busy}
@@ -1304,26 +1040,14 @@ export const ChatPage: React.FC = () => {
                   />
 
                   <button
-                    type="button"
-                    className={`if-btn if-btn-mic ${listening ? "listening" : ""}`}
-                    aria-label={listening ? "Ses kaydını durdur ve yazıya çevir" : "Sesle mesaj yaz"}
-                    aria-pressed={listening}
-                    disabled={busy}
-                    onClick={() => void toggleVoiceInput()}
-                    title={listening ? "Kaydı durdur" : "Sesle yaz (Mikrofon)"}
-                  >
-                    {listening ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
-                  </button>
-
-                  <button
                     type="submit"
                     className="if-btn if-btn-primary"
-                    aria-label={imageGenMode ? "Görüntü oluştur" : "Mesajı gönder"}
+                    aria-label="Mesajı gönder"
                     style={{ paddingInline: 18 }}
                     disabled={busy || (!input.trim() && attachedImages.length === 0)}
                   >
                     <Send size={15} aria-hidden="true" />
-                    <span>{imageGenMode ? "Oluştur" : "Gönder"}</span>
+                    <span>Gönder</span>
                   </button>
                 </div>
               </form>

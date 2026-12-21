@@ -4,7 +4,7 @@ from __future__ import annotations
 import streamlit as st
 from backend.client import LocalAPIError
 from frontend.common import active_config, api, footer, html, line, page_header, view
-from frontend.formatting import backend_mode, dash, format_bytes, model_display_name, safe_html, short_hash
+from frontend.formatting import backend_mode, dash, format_bytes, model_display_name, safe_html
 
 page_header("P07 · MODEL REGISTRY", "Yerel model yöneticisi")
 

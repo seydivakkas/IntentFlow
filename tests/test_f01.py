@@ -1,6 +1,5 @@
 """Isolated foundation tests; never a real model acceptance substitute."""
 import hashlib
-import json
 from dataclasses import replace
 from pathlib import Path
 import subprocess
